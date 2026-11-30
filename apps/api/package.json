@@ -1,0 +1,16 @@
+{
+  "name": "@saas/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Сервер: API кабинета, виджета и вебхуки мессенджеров и CRM",
+  "scripts": {
+    "dev": "tsx watch --env-file-if-exists=../../.env src/server.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@saas/shared": "0.0.0",
+    "fastify": "5.12.8",
+    "zod": "4.6.7"
+  }
+}

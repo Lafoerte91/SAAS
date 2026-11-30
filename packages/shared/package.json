@@ -1,0 +1,16 @@
+{
+  "name": "@saas/shared",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Общие типы и схемы Zod для сервера, кабинета и виджета",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  }
+}

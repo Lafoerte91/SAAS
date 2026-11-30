@@ -1,0 +1,5 @@
+{
+  // Настройки сборки и тестов: выполняются в Node.
+  "extends": "../../tsconfig.base.json",
+  "include": ["vite.config.ts", "vitest.config.ts", "dev-api-url.ts"]
+}

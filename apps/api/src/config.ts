@@ -1,0 +1,120 @@
+import { BlockList } from 'node:net';
+import { z } from 'zod';
+
+// Уровни журнала pino, от самого тихого к самому подробному. silent выключает журнал.
+export const logLevels = ['silent', 'fatal', 'error', 'warn', 'info', 'debug', 'trace'] as const;
+export type LogLevel = (typeof logLevels)[number];
+
+// Самые широкие подсети, которые разрешаем. Подсеть шире почти равна «доверять всем»:
+// например 0.0.0.0/1 и 128.0.0.0/1 вместе покрывают все адреса IPv4.
+const minPrefixIpv4 = 8;
+const minPrefixIpv6 = 32;
+
+// Адреса IPv4 в записи IPv6 (::ffff:1.2.3.4). Библиотека proxy-addr (через неё Fastify
+// разбирает X-Forwarded-For) сравнивает адрес IPv4 клиента и с такими подсетями,
+// поэтому ::ffff:0:0/96 означает «доверять всем IPv4».
+// BlockList встроен в Node.js и сам понимает все формы записи IPv6.
+const ipv4MappedRange = new BlockList();
+ipv4MappedRange.addSubnet('::ffff:0:0', 96, 'ipv6');
+
+// Подсеть записана как «адрес/префикс»; после проверки схемой формат уже верный.
+function splitSubnet(subnet: string): { address: string; prefix: number } {
+  const [address = '', prefix = ''] = subnet.split('/');
+  return { address, prefix: Number(prefix) };
+}
+
+// Пересекается ли подсеть IPv6 с адресами IPv4 в записи IPv6. Проверяем в обе стороны:
+// подсеть внутри ::ffff:0:0/96 (::ffff:10.0.0.0/104) или содержит её целиком (::/32).
+function overlapsIpv4Mapped(subnet: string): boolean {
+  const { address, prefix } = splitSubnet(subnet);
+  const ownRange = new BlockList();
+  ownRange.addSubnet(address, prefix, 'ipv6');
+  return ipv4MappedRange.check(address, 'ipv6') || ownRange.check('::ffff:0:0', 'ipv6');
+}
+
+// Подсеть разрешена, если она не шире заданного префикса, а для IPv6 ещё
+// и не касается адресов IPv4 в записи IPv6.
+function isAllowedIpv4Subnet(subnet: string): boolean {
+  return splitSubnet(subnet).prefix >= minPrefixIpv4;
+}
+
+function isAllowedIpv6Subnet(subnet: string): boolean {
+  return splitSubnet(subnet).prefix >= minPrefixIpv6 && !overlapsIpv4Mapped(subnet);
+}
+
+// pipe: проверка ширины идёт только после того, как формат подсети верный.
+// Иначе Zod вызвал бы её и для строки вроде «true», и BlockList упал бы своей ошибкой.
+const ipv4SubnetSchema = z.cidrv4().pipe(z.string().refine(isAllowedIpv4Subnet));
+const ipv6SubnetSchema = z.cidrv6().pipe(z.string().refine(isAllowedIpv6Subnet));
+
+// Один адрес прокси: IP-адрес или подсеть.
+// В текст ошибки значение не подставляется: там может оказаться что-то лишнее.
+// Примеров адресов в тексте тоже нет: если пример совпадает с допустимым значением,
+// тест «значение не попало в ошибку» для него ничего не доказывает. Примеры в .env.example.
+const proxyAddressSchema = z.union([z.ipv4(), z.ipv6(), ipv4SubnetSchema, ipv6SubnetSchema], {
+  error:
+    'ожидается IP-адрес или подсеть (примеры в .env.example); ' +
+    'подсеть IPv4 не шире /8, IPv6 не шире /32, подсети ::ffff: нельзя',
+});
+
+// TRUST_PROXY: адреса через запятую. Не задано: пустой список, прокси не доверяем.
+const trustProxySchema = z
+  .string()
+  .optional()
+  .transform((value) =>
+    (value ?? '')
+      .split(',')
+      .map((item) => item.trim())
+      .filter((item) => item !== ''),
+  )
+  .pipe(z.array(proxyAddressSchema));
+
+// Схема переменных окружения сервера.
+// Переменные всегда приходят строками, поэтому PORT превращаем в число через coerce.
+const envSchema = z.object({
+  HOST: z.string().trim().min(1).default('127.0.0.1'),
+  PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  LOG_LEVEL: z.enum(logLevels).default('info'),
+  TRUST_PROXY: trustProxySchema,
+});
+
+export type Config = {
+  host: string;
+  port: number;
+  logLevel: LogLevel;
+  // Пустой список: заголовкам X-Forwarded-* не доверяем.
+  trustProxy: string[];
+};
+
+// Отдельный класс ошибки: по нему server.ts отличает неверные настройки от прочих сбоев.
+export class ConfigError extends Error {
+  override name = 'ConfigError';
+}
+
+// Строка `PORT=` в .env даёт пустое значение, а не отсутствие переменной.
+// Убираем пустые значения, чтобы для них сработали значения по умолчанию.
+function withoutEmptyValues(
+  env: Record<string, string | undefined>,
+): Record<string, string | undefined> {
+  return Object.fromEntries(Object.entries(env).filter(([, value]) => value !== ''));
+}
+
+// Читает и проверяет настройки. env передаётся параметром, а не берётся
+// из process.env внутри: так функцию легко проверить в тесте.
+export function loadConfig(env: Record<string, string | undefined>): Config {
+  const result = envSchema.safeParse(withoutEmptyValues(env));
+
+  if (!result.success) {
+    const problems = result.error.issues.map(
+      (issue) => `  ${issue.path.join('.')}: ${issue.message}`,
+    );
+    throw new ConfigError(`Неверные настройки сервера:\n${problems.join('\n')}`);
+  }
+
+  return {
+    host: result.data.HOST,
+    port: result.data.PORT,
+    logLevel: result.data.LOG_LEVEL,
+    trustProxy: result.data.TRUST_PROXY,
+  };
+}

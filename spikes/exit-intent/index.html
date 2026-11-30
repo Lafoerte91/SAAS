@@ -1,0 +1,714 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Прототип: уход с сайта (TASK-005)</title>
+<!--
+  Spike TASK-005: одноразовый прототип, в продукт не идёт.
+  Один файл, без сборки, без библиотек и сетевых запросов.
+  Открыть: любой статический сервер (см. docs/board/TASK-005.md, «Заметки»).
+-->
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font-size: 18px;
+    line-height: 1.6;
+    color: #1d1d1f;
+    background: #fafafa;
+    /* Место под журнал внизу, чтобы он не закрывал конец текста. */
+    padding-bottom: 40vh;
+  }
+
+  /* Панель настроек: прилипает к верху, по умолчанию свёрнута. */
+  .settings {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    background: #fff;
+    border-bottom: 1px solid #ddd;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+  }
+  .settings summary {
+    padding: 14px 16px;
+    font-weight: 600;
+    cursor: pointer;
+    min-height: 48px;
+  }
+  .settings-body {
+    padding: 0 16px 16px;
+    max-height: 60vh;
+    overflow-y: auto;
+  }
+  .method {
+    border: 1px solid #e3e3e3;
+    border-radius: 10px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+  }
+  .method label.toggle {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 44px;
+    font-weight: 600;
+  }
+  .method input[type="checkbox"] { width: 26px; height: 26px; }
+  .method .hint { font-size: 14px; color: #666; margin: 4px 0 0; }
+  .slider { display: block; font-size: 15px; margin-top: 8px; }
+  .slider input { width: 100%; height: 32px; }
+  .buttons-row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 6px; }
+  button {
+    font: inherit;
+    min-height: 44px;
+    padding: 8px 16px;
+    border-radius: 10px;
+    border: 1px solid #bbb;
+    background: #f2f2f2;
+    cursor: pointer;
+  }
+  .visit-state { font-size: 15px; color: #444; margin: 8px 0 0; }
+
+  main { padding: 16px; max-width: 720px; margin: 0 auto; }
+  main h2 { margin-top: 2em; }
+
+  /* Журнал: всегда внизу экрана, чтобы видеть события без консоли. */
+  .log {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 20;
+    height: 30vh;
+    display: flex;
+    flex-direction: column;
+    background: #111;
+    color: #e8e8e8;
+    font-family: ui-monospace, Menlo, Consolas, monospace;
+    font-size: 13px;
+  }
+  .log-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 4px 10px;
+    background: #222;
+  }
+  .log-head button { min-height: 36px; padding: 4px 12px; background: #333; color: #fff; border-color: #555; }
+  .log ol { list-style: none; margin: 0; padding: 6px 10px; overflow-y: auto; flex: 1; }
+  .log li { padding: 2px 0; border-bottom: 1px solid #222; }
+  .log li.trigger { color: #7dffa0; font-weight: 700; }
+  .log li.skip { color: #ffd479; }
+
+  /* Всплывающее окно-заглушка. */
+  .overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+    background: rgba(0, 0, 0, 0.5);
+  }
+  .overlay[hidden] { display: none; }
+  .popup {
+    position: relative;
+    width: 100%;
+    max-width: 380px;
+    padding: 28px 20px 20px;
+    border-radius: 16px;
+    background: #fff;
+    text-align: center;
+  }
+  .popup h3 { margin: 0 0 8px; font-size: 22px; }
+  .popup .via { font-size: 14px; color: #777; margin: 0 0 16px; }
+  .popup .messengers { display: flex; flex-direction: column; gap: 10px; }
+  .popup .messengers button { min-height: 52px; color: #fff; border: none; font-weight: 600; }
+  .btn-telegram { background: #229ed9; }
+  .btn-max { background: #6c3cf0; }
+  .popup .close {
+    position: absolute;
+    top: 6px;
+    right: 6px;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    font-size: 28px;
+    line-height: 1;
+  }
+</style>
+</head>
+<body>
+
+<details class="settings" id="settings">
+  <summary>Настройки способов (нажмите, чтобы открыть)</summary>
+  <div class="settings-body">
+
+    <div class="method">
+      <label class="toggle"><input type="checkbox" data-method="back"> 1. Кнопка «назад»</label>
+      <p class="hint">History API: добавляем запись в историю, «назад» сначала показывает окно.</p>
+    </div>
+
+    <div class="method">
+      <label class="toggle"><input type="checkbox" data-method="scrollUp"> 2. Быстрая прокрутка вверх</label>
+      <label class="slider">Расстояние: <b id="scrollDistanceValue"></b> px
+        <input type="range" id="scrollDistance" min="100" max="3000" step="50">
+      </label>
+      <label class="slider">Скорость не меньше: <b id="scrollSpeedValue"></b> px/с
+        <input type="range" id="scrollSpeed" min="300" max="8000" step="100">
+      </label>
+    </div>
+
+    <div class="method">
+      <label class="toggle"><input type="checkbox" data-method="returnToTab"> 3. Возврат на вкладку</label>
+      <p class="hint">Ушли в другую вкладку или приложение не меньше чем на 2 с и вернулись: окно при возвращении.</p>
+    </div>
+
+    <div class="method">
+      <label class="toggle"><input type="checkbox" data-method="idle"> 4. Бездействие</label>
+      <label class="slider">N = <b id="idleSecondsValue"></b> с
+        <input type="range" id="idleSeconds" min="5" max="120" step="5">
+      </label>
+    </div>
+
+    <div class="method">
+      <label class="toggle"><input type="checkbox" data-method="mouseTop"> 5. Курсор за верх окна (компьютер)</label>
+    </div>
+
+    <div class="buttons-row">
+      <button type="button" id="resetVisit">Сбросить визит</button>
+    </div>
+    <p class="visit-state" id="visitState"></p>
+  </div>
+</details>
+
+<main>
+  <h1 id="top">Демо-страница: «Мебельная мастерская»</h1>
+  <p>Это тестовая страница. Прокручивайте её, переключайтесь между вкладками, нажимайте «назад» и смотрите журнал внизу экрана. Текст нужен только для того, чтобы было что прокручивать.</p>
+
+  <h2>О мастерской</h2>
+  <p>Мы делаем кухни, шкафы и столы на заказ с 2010 года. Замер бесплатный, проект готовим за три дня. Работаем с массивом дуба, ясеня и берёзы, а также с влагостойкими плитами для кухонь и ванных комнат.</p>
+  <p>Каждый заказ ведёт один мастер от замера до установки. Так проще договориться о мелочах: высоте столешницы, ручках, подсветке и розетках. Мастер сам приезжает на установку и отвечает за результат.</p>
+
+  <h2>Кухни</h2>
+  <p>Прямые, угловые и П-образные кухни под размер помещения. Встраиваем технику любых производителей, считаем вентиляцию и проводку заранее, чтобы при установке не пришлось ничего переделывать.</p>
+  <p>Фасады бывают из массива, шпона, эмали и пластика. Образцы можно посмотреть в шоуруме или попросить мастера привезти на замер. Срок изготовления кухни от трёх до шести недель.</p>
+
+  <h2>Шкафы и гардеробные</h2>
+  <p>Шкафы-купе, распашные шкафы и гардеробные системы. Внутреннее наполнение планируем вместе с вами: сколько полок, штанг, ящиков и где будет место для пылесоса и гладильной доски.</p>
+  <p>Двери купе делаем на алюминиевом профиле с мягким доводчиком. Зеркала и стекло закалённые, с плёнкой безопасности: при ударе осколки не разлетаются.</p>
+
+  <h2>Столы</h2>
+  <p>Обеденные, рабочие и журнальные столы из цельного массива. Столешницу покрываем маслом с воском: такое покрытие легко обновить дома, если появилась царапина или пятно.</p>
+  <p>Ножки бывают деревянные и металлические. Металл красим порошковой краской, она не скалывается и не боится влажной уборки. Срок изготовления стола от двух недель.</p>
+
+  <h2>Как мы работаем</h2>
+  <p>Первый шаг: заявка на сайте или в мессенджере. Второй: бесплатный замер в удобное время. Третий: проект и смета, которые не меняются после подписания договора. Четвёртый: изготовление в нашем цеху. Пятый: доставка и установка.</p>
+  <p>Оплата в два этапа: предоплата после подписания договора и остаток после установки. Гарантия на мебель два года, на фурнитуру по гарантии производителя, обычно от пяти лет.</p>
+
+  <h2>Материалы</h2>
+  <p>Массив сушим до влажности восемь процентов, иначе мебель может повести после установки в тёплой квартире. Плиты берём класса эмиссии Е1 и ниже. Фурнитура европейских и российских производителей, на выбор заказчика.</p>
+  <p>Перед изготовлением показываем образец покрытия на том же материале, из которого будет мебель. Цвет на экране и цвет в жизни часто отличаются, поэтому решение лучше принимать по образцу.</p>
+
+  <h2>Доставка и установка</h2>
+  <p>Доставляем по городу и области своим транспортом. Подъём на этаж и сборка входят в стоимость. После установки убираем упаковку и мусор, вывозим его сами.</p>
+  <p>Если при установке выяснилось, что стена неровная или розетка не на месте, мастер предложит решение на месте. Мелкие доработки делаем бесплатно.</p>
+
+  <h2>Отзывы</h2>
+  <p>«Заказывали кухню в новостройку, мастер учёл, что стены ещё дадут усадку, и оставил зазоры. Через год всё стоит ровно». Анна, заказ 2024 года.</p>
+  <p>«Сделали гардеробную в нише, которую мы считали бесполезной. Теперь там помещаются вещи всей семьи». Игорь, заказ 2025 года.</p>
+
+  <h2>Вопросы и ответы</h2>
+  <p>Можно ли изменить проект после подписания договора? Да, до начала изготовления. После начала изготовления изменения возможны, если деталь ещё не сделана.</p>
+  <p>Работаете ли вы с дизайнерами? Да, берём готовые проекты и помогаем довести их до чертежей для производства.</p>
+
+  <h2>Контакты</h2>
+  <p>Шоурум открыт с 10 до 20 без выходных. Адрес, телефон и карта проезда здесь не указаны: это демо-страница прототипа.</p>
+  <p>Конец страницы. Попробуйте быстро прокрутить вверх.</p>
+
+  <h2>Прокрутка самим сайтом</h2>
+  <p>Так бывает на настоящих сайтах. Проверка ложных срабатываний способа 2: посетитель никуда не уходит, и окно показываться не должно. Если окно часто показывается, когда вы просто листаете страницу или нажимаете кнопку «наверх», и ползунками порогов это не убирается, запишите это в таблицу проверки: тогда выбираем способ 3 (возврат на вкладку). Якорь ещё и добавляет запись в историю: с включённым способом 1 «назад» после него вернёт к якорю и тоже покажет окно, поэтому способы проверяйте по одному.</p>
+  <div class="buttons-row">
+    <button type="button" id="scrollTopButton">Кнопка «наверх»</button>
+    <a href="#top">Ссылка-якорь к началу</a>
+  </div>
+</main>
+
+<div class="overlay" id="overlay" hidden>
+  <div class="popup" role="dialog" aria-modal="true" aria-labelledby="popupTitle">
+    <button type="button" class="close" id="popupClose" aria-label="Закрыть">&times;</button>
+    <h3 id="popupTitle">Уходите? Напишите нам в Telegram или MAX</h3>
+    <p class="via" id="popupVia"></p>
+    <div class="messengers">
+      <button type="button" class="btn-telegram" data-messenger="Telegram">Telegram</button>
+      <button type="button" class="btn-max" data-messenger="MAX">MAX</button>
+    </div>
+  </div>
+</div>
+
+<section class="log" aria-label="Журнал событий">
+  <div class="log-head">
+    <span>Журнал (новые сверху)</span>
+    <button type="button" id="clearLog">Очистить</button>
+  </div>
+  <ol id="logList"></ol>
+</section>
+
+<script>
+"use strict";
+
+// ---------- Константы ----------
+
+const SETTINGS_KEY = "spikeExitIntent.settings";
+const VISIT_KEY = "spikeExitIntent.visit";
+// Граница визита как в ТЗ 7.2: 30 минут без действий посетителя.
+const VISIT_TIMEOUT_MS = 30 * 60 * 1000;
+// Короткие переключения (например, всплыло системное уведомление) не считаем уходом.
+const MIN_HIDDEN_MS = 2000;
+
+const METHOD_NAMES = {
+  back: "кнопка «назад»",
+  scrollUp: "быстрая прокрутка вверх",
+  returnToTab: "возврат на вкладку",
+  idle: "бездействие",
+  mouseTop: "курсор за верх окна",
+};
+
+const DEFAULT_SETTINGS = {
+  enabled: { back: false, scrollUp: false, returnToTab: false, idle: false, mouseTop: false },
+  scrollDistance: 600,
+  scrollSpeed: 2000,
+  idleSeconds: 20,
+};
+
+// ---------- Журнал ----------
+
+const logList = document.getElementById("logList");
+
+function timeNow() {
+  const d = new Date();
+  const pad = (n, len) => String(n).padStart(len, "0");
+  return pad(d.getHours(), 2) + ":" + pad(d.getMinutes(), 2) + ":" +
+    pad(d.getSeconds(), 2) + "." + pad(d.getMilliseconds(), 3);
+}
+
+// kind: "" (обычная запись), "trigger" (окно показано), "skip" (сработало, но окно не показано)
+function log(text, kind) {
+  const item = document.createElement("li");
+  // textContent, а не innerHTML: в журнал попадает userAgent, его не разбираем как HTML.
+  item.textContent = timeNow() + "  " + text;
+  if (kind) item.className = kind;
+  logList.prepend(item);
+}
+
+document.getElementById("clearLog").addEventListener("click", () => {
+  logList.textContent = "";
+});
+
+// ---------- Хранилище ----------
+
+// localStorage может быть недоступен (запрет в настройках браузера), поэтому try.
+function readJson(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw === null ? null : JSON.parse(raw);
+  } catch (error) {
+    return null;
+  }
+}
+
+function writeJson(key, value) {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (error) {
+    log("не удалось сохранить в localStorage: " + error.message, "skip");
+  }
+}
+
+function isNumberInRange(value, min, max) {
+  return typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
+}
+
+// Данные из localStorage считаем чужими: проверяем форму, иначе берём значения по умолчанию.
+function loadSettings() {
+  const saved = readJson(SETTINGS_KEY);
+  const settings = structuredCloneSafe(DEFAULT_SETTINGS);
+  if (!saved || typeof saved !== "object") return settings;
+  if (saved.enabled && typeof saved.enabled === "object") {
+    for (const method of Object.keys(METHOD_NAMES)) {
+      if (typeof saved.enabled[method] === "boolean") settings.enabled[method] = saved.enabled[method];
+    }
+  }
+  if (isNumberInRange(saved.scrollDistance, 100, 3000)) settings.scrollDistance = saved.scrollDistance;
+  if (isNumberInRange(saved.scrollSpeed, 300, 8000)) settings.scrollSpeed = saved.scrollSpeed;
+  if (isNumberInRange(saved.idleSeconds, 5, 120)) settings.idleSeconds = saved.idleSeconds;
+  return settings;
+}
+
+function structuredCloneSafe(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
+const settings = loadSettings();
+
+function saveSettings() {
+  writeJson(SETTINGS_KEY, settings);
+}
+
+// ---------- Визит и правило «не чаще одного раза за визит» (ТЗ 7.3) ----------
+
+function newVisit() {
+  return { startedAt: Date.now(), lastActivityAt: Date.now(), popupShown: false };
+}
+
+function loadVisit() {
+  const saved = readJson(VISIT_KEY);
+  const valid = saved && typeof saved === "object" &&
+    typeof saved.startedAt === "number" &&
+    typeof saved.lastActivityAt === "number" &&
+    typeof saved.popupShown === "boolean";
+  if (!valid) return newVisit();
+  if (Date.now() - saved.lastActivityAt > VISIT_TIMEOUT_MS) return newVisit();
+  return saved;
+}
+
+let visit = loadVisit();
+writeJson(VISIT_KEY, visit);
+
+const visitState = document.getElementById("visitState");
+
+function renderVisitState() {
+  const started = new Date(visit.startedAt).toLocaleTimeString("ru-RU");
+  visitState.textContent = "Визит начат в " + started + ". Окно за этот визит: " +
+    (visit.popupShown ? "уже показано" : "ещё не показано") + ".";
+}
+
+// Срок визита проверяем не только при загрузке: страница может быть открыта часами.
+// Вызывается в начале обработки каждого действия и при возврате на вкладку,
+// до trigger, чтобы окно решало уже по новому визиту.
+// rearmBackTrap = false нужен только обработчику popstate: там окно покажется
+// сразу же, и взводить ловушку, чтобы тут же снять её, незачем.
+function renewVisitIfExpired(rearmBackTrap = true) {
+  if (Date.now() - visit.lastActivityAt <= VISIT_TIMEOUT_MS) return;
+  visit = newVisit();
+  writeJson(VISIT_KEY, visit);
+  renderVisitState();
+  log("больше 30 минут без действий: начат новый визит, окно снова может показаться");
+  // Новый визит: окно снова разрешено, значит, ловушка «назад» нужна снова
+  // (armBackTrap сама ничего не делает, если способ выключен).
+  // Функция объявлена ниже, но объявления function доступны во всём скрипте.
+  if (rearmBackTrap) armBackTrap();
+}
+
+let lastVisitSaveAt = 0;
+
+// Запись в localStorage на каждое событие прокрутки лишняя, пишем не чаще раза в 5 секунд.
+function touchVisit() {
+  visit.lastActivityAt = Date.now();
+  if (Date.now() - lastVisitSaveAt > 5000) {
+    lastVisitSaveAt = Date.now();
+    writeJson(VISIT_KEY, visit);
+  }
+}
+
+document.getElementById("resetVisit").addEventListener("click", () => {
+  visit = newVisit();
+  writeJson(VISIT_KEY, visit);
+  renderVisitState();
+  log("визит сброшен, окно снова может показаться");
+  armBackTrap();
+});
+
+// ---------- Всплывающее окно ----------
+
+const overlay = document.getElementById("overlay");
+const popupVia = document.getElementById("popupVia");
+
+function isPopupOpen() {
+  return !overlay.hidden;
+}
+
+// Единая точка входа для всех способов: здесь правило «раз за визит».
+function trigger(method, details) {
+  const name = METHOD_NAMES[method];
+  const suffix = details ? " (" + details + ")" : "";
+  if (isPopupOpen()) {
+    log("сработал способ: " + name + suffix + ", окно уже открыто", "skip");
+    return;
+  }
+  if (visit.popupShown) {
+    log("сработал способ: " + name + suffix + ", но окно уже было за этот визит", "skip");
+    return;
+  }
+  visit.popupShown = true;
+  writeJson(VISIT_KEY, visit);
+  renderVisitState();
+  popupVia.textContent = "Сработал способ: " + name;
+  overlay.hidden = false;
+  log("ОКНО ПОКАЗАНО, способ: " + name + suffix, "trigger");
+  // Окно за визит уже было, ловушка «назад» больше не нужна: снимаем, чтобы
+  // посетитель уходил с первого нажатия. Снимаем при любом способе: если сработал
+  // сам «назад», запись ловушки уже пройдена и disarmBackTrap ничего не сделает.
+  disarmBackTrap();
+}
+
+function closePopup(reason) {
+  overlay.hidden = true;
+  log("окно закрыто: " + reason);
+}
+
+document.getElementById("popupClose").addEventListener("click", () => closePopup("крестик"));
+overlay.addEventListener("click", (event) => {
+  if (event.target === overlay) closePopup("нажатие мимо окна");
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && isPopupOpen()) closePopup("Escape");
+});
+for (const button of document.querySelectorAll("[data-messenger]")) {
+  button.addEventListener("click", () => {
+    closePopup("нажата кнопка-пустышка " + button.dataset.messenger);
+  });
+}
+
+// ---------- Способ 1. Кнопка «назад» (History API) ----------
+
+// Ловушка: добавляем в историю копию текущего адреса. Первое «назад» уводит
+// не с сайта, а на предыдущую запись этой же страницы, браузер шлёт popstate.
+let ignoreNextPopstate = false;
+
+// Обе записи (до и после ловушки) относятся к одной странице. При переходе между
+// ними браузер по умолчанию вернул бы позицию прокрутки, запомненную при взводе
+// ловушки, и страница прыгнула бы вверх (при «назад» и при снятии ловушки).
+// "manual" отключает это восстановление: прокрутка остаётся где была.
+history.scrollRestoration = "manual";
+
+function isTrapArmed() {
+  return Boolean(history.state && history.state.exitTrap);
+}
+
+function armBackTrap() {
+  if (!settings.enabled.back || visit.popupShown || isTrapArmed()) return;
+  history.pushState({ exitTrap: true }, "", location.href);
+  log("ловушка «назад» взведена (запись добавлена в историю)");
+}
+
+function disarmBackTrap() {
+  if (!isTrapArmed()) return;
+  // Убрать запись из истории нельзя, можно только отойти с неё назад.
+  ignoreNextPopstate = true;
+  history.back();
+  log("ловушка «назад» снята");
+}
+
+window.addEventListener("popstate", () => {
+  if (ignoreNextPopstate) {
+    ignoreNextPopstate = false;
+    return;
+  }
+  // «Назад» может быть первым действием после 30+ минут: окно должно решать уже
+  // по новому визиту, иначе запишется в истёкший. Ловушку заново не взводим.
+  renewVisitIfExpired(false);
+  if (!settings.enabled.back) {
+    log("popstate (способ выключен)");
+    return;
+  }
+  trigger("back", "popstate");
+});
+
+// Chrome пропускает при «назад» записи страницы, которая добавила запись в историю,
+// не получив действия пользователя (user activation); см. конспект, способ 1.
+// Поэтому ловушку взводим по первому действию, а не при загрузке.
+// Какие события считаются действием, задаёт стандарт HTML («activation triggering
+// input event»): keydown (кроме Esc), mousedown, pointerdown только от мыши,
+// pointerup не от мыши, touchend. pointerdown от пальца в список не входит,
+// поэтому слушаем click: он приходит после pointerup и touchend, действие уже есть.
+// Прокрутка действием не считается.
+// Ограничение: если ловушку взводит renewVisitIfExpired без свежего действия,
+// Chrome пометит запись пропускаемой до следующего касания или клавиши.
+function armOnFirstGesture() {
+  armBackTrap();
+}
+document.addEventListener("click", armOnFirstGesture);
+document.addEventListener("keydown", armOnFirstGesture);
+
+// ---------- Способ 2. Быстрая прокрутка вверх ----------
+
+// Отрезок прокрутки вверх: где и когда начался. При движении вниз отрезок сбрасывается.
+// Скорость считается средней по отрезку: всё пройденное расстояние делим на всё время
+// от начала отрезка, а не по двум соседним событиям.
+let upStartY = null;
+let upStartTime = 0;
+let lastScrollY = window.scrollY;
+
+function onScrollForScrollUp() {
+  const y = window.scrollY;
+  const now = performance.now();
+  const movingUp = y < lastScrollY;
+  lastScrollY = y;
+  if (!movingUp) {
+    upStartY = null;
+    return;
+  }
+  if (upStartY === null) {
+    // Начало отрезка: позиция и время первого события движения вверх. Сдвиг этого
+    // события в расстояние не входит: время прошлого события может быть давним
+    // (посетитель стоял на месте), и скорость вышла бы заниженной.
+    upStartY = y;
+    upStartTime = now;
+    return;
+  }
+  const distance = upStartY - y;
+  const seconds = (now - upStartTime) / 1000;
+  if (distance < settings.scrollDistance || seconds <= 0) return;
+  const speed = Math.round(distance / seconds);
+  if (speed >= settings.scrollSpeed) {
+    trigger("scrollUp", Math.round(distance) + " px за " + seconds.toFixed(2) + " с, " + speed + " px/с");
+    upStartY = null;
+  }
+}
+
+// Этот обработчик подписан раньше общего onActivity, поэтому срок визита проверяем
+// и здесь, до trigger. Повторная проверка в onActivity ничего не сделает.
+window.addEventListener("scroll", () => {
+  renewVisitIfExpired();
+  if (settings.enabled.scrollUp) onScrollForScrollUp();
+});
+
+// Кнопка «наверх», как на многих сайтах: плавная прокрутка скриптом. Для способа 2
+// она неотличима от пальца, нужна для проверки ложных срабатываний.
+document.getElementById("scrollTopButton").addEventListener("click", () => {
+  log("кнопка «наверх»: прокрутка скриптом сайта");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+});
+
+// ---------- Способ 3. Возврат на вкладку ----------
+
+let hiddenAt = null;
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") {
+    hiddenAt = Date.now();
+    log("страница скрыта (visibilitychange: hidden)");
+    // На телефоне hidden может стать последним событием страницы: сохраняем визит сразу.
+    writeJson(VISIT_KEY, visit);
+    return;
+  }
+  const awayMs = hiddenAt === null ? 0 : Date.now() - hiddenAt;
+  hiddenAt = null;
+  log("страница снова видна, отсутствовали " + (awayMs / 1000).toFixed(1) + " с");
+  // Посетитель мог отсутствовать дольше 30 минут: тогда это уже новый визит.
+  renewVisitIfExpired();
+  restartIdleTimer();
+  if (!settings.enabled.returnToTab) return;
+  if (awayMs >= MIN_HIDDEN_MS) {
+    trigger("returnToTab", "не было " + (awayMs / 1000).toFixed(1) + " с");
+  } else {
+    log("возврат слишком быстрый (меньше " + MIN_HIDDEN_MS / 1000 + " с), не считаем", "skip");
+  }
+});
+
+// Для диагностики: видно, уходила ли страница в bfcache (кэш «назад-вперёд»).
+window.addEventListener("pagehide", (event) => {
+  log("pagehide, persisted=" + event.persisted);
+});
+window.addEventListener("pageshow", (event) => {
+  log("pageshow, persisted=" + event.persisted);
+});
+
+// ---------- Способ 4. Бездействие N секунд ----------
+
+let idleTimer = null;
+
+function restartIdleTimer() {
+  clearTimeout(idleTimer);
+  if (!settings.enabled.idle) return;
+  idleTimer = setTimeout(onIdle, settings.idleSeconds * 1000);
+}
+
+function onIdle() {
+  // Таймеры в скрытой вкладке браузер замедляет, а посетитель окна не увидит.
+  // Не показываем, при возвращении таймер запустится заново.
+  if (document.visibilityState === "hidden") return;
+  trigger("idle", settings.idleSeconds + " с без действий");
+}
+
+function onActivity() {
+  // Сначала срок визита (по старому lastActivityAt), потом отметка о действии.
+  renewVisitIfExpired();
+  touchVisit();
+  restartIdleTimer();
+}
+
+for (const eventName of ["pointerdown", "pointermove", "keydown", "scroll", "touchstart"]) {
+  window.addEventListener(eventName, onActivity, { passive: true });
+}
+
+// ---------- Способ 5. Курсор за верхний край окна (компьютер) ----------
+
+document.addEventListener("mouseout", (event) => {
+  if (!settings.enabled.mouseTop) return;
+  renewVisitIfExpired();
+  // relatedTarget === null: курсор ушёл из документа совсем, а не на другой элемент.
+  // clientY <= 0: ушёл именно вверх (к вкладкам и адресной строке), а не вбок или вниз.
+  if (event.relatedTarget === null && event.clientY <= 0) {
+    trigger("mouseTop", "clientY=" + event.clientY);
+  }
+});
+
+// ---------- Панель настроек ----------
+
+function bindSlider(id, settingName, unitSuffix) {
+  const input = document.getElementById(id);
+  const output = document.getElementById(id + "Value");
+  input.value = String(settings[settingName]);
+  output.textContent = String(settings[settingName]);
+  input.addEventListener("input", () => {
+    settings[settingName] = Number(input.value);
+    output.textContent = input.value;
+  });
+  input.addEventListener("change", () => {
+    saveSettings();
+    log("настройка: " + settingName + " = " + input.value + unitSuffix);
+    if (settingName === "idleSeconds") restartIdleTimer();
+  });
+}
+
+bindSlider("scrollDistance", "scrollDistance", " px");
+bindSlider("scrollSpeed", "scrollSpeed", " px/с");
+bindSlider("idleSeconds", "idleSeconds", " с");
+
+function onToggle(method, checked) {
+  settings.enabled[method] = checked;
+  saveSettings();
+  log((checked ? "включён" : "выключен") + " способ: " + METHOD_NAMES[method]);
+  if (method === "back") {
+    if (checked) armBackTrap();
+    else disarmBackTrap();
+  }
+  if (method === "idle") restartIdleTimer();
+}
+
+for (const checkbox of document.querySelectorAll("[data-method]")) {
+  const method = checkbox.dataset.method;
+  checkbox.checked = settings.enabled[method];
+  checkbox.addEventListener("change", () => onToggle(method, checkbox.checked));
+}
+
+// ---------- Старт ----------
+
+renderVisitState();
+restartIdleTimer();
+log("страница загружена");
+log("устройство: pointer " +
+  (matchMedia("(pointer: coarse)").matches ? "coarse (палец)" : "fine (мышь)") +
+  ", " + navigator.userAgent);
+const enabledNames = Object.keys(METHOD_NAMES).filter((m) => settings.enabled[m]).map((m) => METHOD_NAMES[m]);
+log("включены способы: " + (enabledNames.length ? enabledNames.join(", ") : "нет"));
+</script>
+</body>
+</html>

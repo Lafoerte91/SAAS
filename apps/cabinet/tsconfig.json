@@ -1,0 +1,13 @@
+{
+  // Код для браузера: страницы, компоненты и их тесты.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // Модули собирает Vite, а не Node, поэтому правила поиска модулей как у сборщика.
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    // Типы Vite для браузера (импорт .css и т.п.) вместо типов Node.
+    "types": ["vite/client"]
+  },
+  "include": ["src", "test", "dev-api-url.ts"]
+}

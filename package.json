@@ -1,0 +1,36 @@
+{
+  "name": "saas",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": "^22.13.0"
+  },
+  "workspaces": [
+    "apps/api",
+    "apps/cabinet",
+    "apps/widget",
+    "packages/shared"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace @saas/api",
+    "dev:cabinet": "npm run dev --workspace @saas/cabinet",
+    "test": "vitest run",
+    "lint": "eslint . && prettier --check . && npm run typecheck",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "format": "prettier --write ."
+  },
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@types/node": "22.20.7",
+    "eslint": "10.16.0",
+    "eslint-config-prettier": "10.1.9",
+    "eslint-plugin-vue": "10.13.0",
+    "globals": "17.14.0",
+    "prettier": "3.10.1",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.74.0",
+    "vitest": "5.1.2",
+    "vue-eslint-parser": "10.4.2"
+  }
+}

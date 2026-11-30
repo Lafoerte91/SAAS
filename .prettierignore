@@ -1,0 +1,11 @@
+node_modules/
+dist/
+coverage/
+package-lock.json
+# Одноразовый код этапа 0, не форматируется.
+spikes/
+# Документы ведёт главная сессия вручную: Prettier не переписывает их таблицы и списки.
+docs/
+TZ.md
+CLAUDE.md
+.claude/
