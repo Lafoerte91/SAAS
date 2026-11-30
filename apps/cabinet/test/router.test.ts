@@ -51,3 +51,61 @@ describe('маршруты кабинета', () => {
     expect(header.find('[data-test="account-switcher"]').exists()).toBe(true);
   });
 });
+
+describe('маршруты кабинета: необычные адреса (tester)', () => {
+  it('/login/ (слэш в конце) открывает «Вход»', async () => {
+    const wrapper = await openAt('/login/');
+    expect(wrapper.find('h1').text()).toBe('Вход');
+  });
+
+  it('//login (двойной слэш в начале) не открывает чужую страницу и не падает', async () => {
+    const wrapper = await openAt('//login');
+    expect(['Вход', 'Не найдено']).toContain(wrapper.find('h1').text());
+  });
+
+  it('/login//extra (лишний сегмент) открывает «Не найдено»', async () => {
+    const wrapper = await openAt('/login//extra');
+    expect(wrapper.find('h1').text()).toBe('Не найдено');
+  });
+
+  it('/login с параметрами и фрагментом открывает «Вход»', async () => {
+    const wrapper = await openAt('/login?next=%2F&x=1#top');
+    expect(wrapper.find('h1').text()).toBe('Вход');
+  });
+
+  it('/ с параметрами и фрагментом открывает «Кабинет»', async () => {
+    const wrapper = await openAt('/?utm_source=test#section');
+    expect(wrapper.find('h1').text()).toBe('Кабинет');
+  });
+
+  it('неизвестный адрес с разметкой в параметрах: «Не найдено», параметры на страницу не попадают', async () => {
+    const wrapper = await openAt(
+      '/nichego?q=%3Cscript%3Exss_q%3C%2Fscript%3E#%3Cimg%20onerror%3Dxss_h%3E',
+    );
+    expect(wrapper.find('h1').text()).toBe('Не найдено');
+    expect(wrapper.html()).not.toContain('xss_');
+    expect(wrapper.text()).not.toContain('xss_');
+  });
+
+  it('неизвестный адрес с разметкой в пути: путь на страницу не попадает', async () => {
+    const wrapper = await openAt('/%3Cscript%3Exss_p%3C%2Fscript%3E');
+    expect(wrapper.find('h1').text()).toBe('Не найдено');
+    expect(wrapper.text()).not.toContain('xss_');
+    expect(wrapper.find('script').exists()).toBe(false);
+  });
+
+  it('/LOGIN (другой регистр) открывает «Вход»: Vue Router по умолчанию не различает регистр', async () => {
+    const wrapper = await openAt('/LOGIN');
+    expect(wrapper.find('h1').text()).toBe('Вход');
+  });
+
+  it('/Login/ (другой регистр и слэш) открывает «Вход»', async () => {
+    const wrapper = await openAt('/Login/');
+    expect(wrapper.find('h1').text()).toBe('Вход');
+  });
+
+  it('очень длинный неизвестный адрес открывает «Не найдено»', async () => {
+    const wrapper = await openAt('/' + 'a/'.repeat(2000));
+    expect(wrapper.find('h1').text()).toBe('Не найдено');
+  });
+});

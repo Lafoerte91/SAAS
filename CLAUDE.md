@@ -120,8 +120,8 @@ MCP (подключаемые инструменты), файл `.mcp.json`:
 |---|---|
 | `npm install` | ставит зависимости всех пакетов (npm workspaces) |
 | `npm test` | Vitest: тесты всех пакетов, у которых есть `vitest.config.ts` |
-| `npm run lint` | ESLint, проверка оформления Prettier и проверка типов `tsc` во всех пакетах |
-| `npm run typecheck` | только проверка типов `tsc --noEmit` во всех пакетах |
+| `npm run lint` | ESLint, проверка оформления Prettier и проверка типов во всех пакетах (`tsc`, в кабинете `vue-tsc`) |
+| `npm run typecheck` | только проверка типов во всех пакетах (`tsc --noEmit`, в кабинете `vue-tsc`) |
 | `npm run format` | Prettier исправляет оформление |
 | `npm run dev` | сервер `apps/api` с перезапуском при изменениях, настройки из `.env` |
 | `npm run dev:cabinet` | кабинет в режиме разработки (Vite, адрес выводится в консоль); запросы к серверу идут через прокси на `apps/api` (`CABINET_DEV_API_URL` в `.env`, по умолчанию `http://127.0.0.1:3000`) |
