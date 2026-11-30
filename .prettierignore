@@ -9,3 +9,5 @@ docs/
 TZ.md
 CLAUDE.md
 .claude/
+# Снимки и журнал миграций пишет drizzle-kit в своём формате, вручную их не правят.
+**/migrations/meta/

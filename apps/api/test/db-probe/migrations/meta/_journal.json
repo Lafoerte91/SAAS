@@ -1,0 +1,27 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1796036037136,
+      "tag": "0000_probe_roles",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796036051195,
+      "tag": "0001_probe_tables",
+      "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796036058638,
+      "tag": "0002_probe_grants",
+      "breakpoints": true
+    }
+  ]
+}
