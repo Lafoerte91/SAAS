@@ -24,6 +24,8 @@ describe('Row Level Security на PGlite', () => {
 
   // Транзакция от имени приложения. accountId === null: аккаунт в сеансе не задан.
   // set_config(..., true) и SET LOCAL действуют только до конца транзакции.
+  // SET LOCAL ROLE здесь ТОЛЬКО ДЛЯ ТЕСТОВ: из такой роли выходят командой RESET ROLE
+  // (docs/security/TASK-012.md, Н-2). На сервере приложение входит ролью saas_app, без SET ROLE.
   async function asApp<T>(
     accountId: string | null,
     work: (tx: Transaction) => Promise<T>,

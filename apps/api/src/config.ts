@@ -1,5 +1,6 @@
 import { BlockList } from 'node:net';
 import { z } from 'zod';
+import { Secret } from './secret.ts';
 
 // Уровни журнала pino, от самого тихого к самому подробному. silent выключает журнал.
 export const logLevels = ['silent', 'fatal', 'error', 'warn', 'info', 'debug', 'trace'] as const;
@@ -69,6 +70,69 @@ const trustProxySchema = z
   )
   .pipe(z.array(proxyAddressSchema));
 
+// Подключение к PostgreSQL, разобранное из DATABASE_URL.
+// Почему адрес разбирается на части, а не передаётся драйверу строкой: в строке лежит пароль.
+// Строку легко случайно записать в журнал (драйвер хранит её в своих настройках как обычное поле),
+// а пароль здесь завёрнут в Secret и при любом выводе показывается как [REDACTED].
+export type DatabaseSettings = {
+  host: string;
+  port: number;
+  user: string;
+  database: string;
+  password: Secret;
+};
+
+const DEFAULT_POSTGRES_PORT = 5432;
+
+// Раскодировать %-последовательности. Неверная последовательность (%zz): null, а не исключение.
+function decodePart(part: string): string | null {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return null;
+  }
+}
+
+// Части адреса postgres://пользователь:пароль@узел:порт/база или null, если адрес не годится.
+// Параметры после «?» не принимаем: драйвер pg читает из них настройки (в том числе пароль
+// и пути к файлам ключей), а при ошибке в параметре печатает его значение в тексте ошибки.
+function parseDatabaseUrl(value: string): DatabaseSettings | null {
+  if (!URL.canParse(value)) {
+    return null;
+  }
+  const url = new URL(value);
+  if (url.protocol !== 'postgres:' && url.protocol !== 'postgresql:') {
+    return null;
+  }
+  if (url.search !== '' || url.hash !== '') {
+    return null;
+  }
+  const user = decodePart(url.username);
+  const password = decodePart(url.password);
+  const database = decodePart(url.pathname.slice(1));
+  // Адрес IPv6 записывается в квадратных скобках ([::1]), драйверу нужен без них.
+  const host = url.hostname.replace(/^\[(.+)\]$/, '$1');
+  if (!user || !password || !database || database.includes('/') || host === '') {
+    return null;
+  }
+  const port = url.port === '' ? DEFAULT_POSTGRES_PORT : Number(url.port);
+  return { host, port, user, database, password: new Secret(password) };
+}
+
+// DATABASE_URL не обязателен: без него сервер запускается без базы (так работают тесты каркаса,
+// /health базу не трогает). В текст ошибки значение не подставляется: в нём пароль.
+const databaseUrlSchema = z
+  .string()
+  .optional()
+  .transform((value) => (value === undefined ? undefined : parseDatabaseUrl(value)))
+  .pipe(
+    z.custom<DatabaseSettings | undefined>((value) => value !== null, {
+      error:
+        'ожидается адрес вида postgres://пользователь:пароль@узел:порт/база ' +
+        '(пользователь, пароль и база обязательны, параметры после ? не принимаются)',
+    }),
+  );
+
 // Схема переменных окружения сервера.
 // Переменные всегда приходят строками, поэтому PORT превращаем в число через coerce.
 const envSchema = z.object({
@@ -76,6 +140,7 @@ const envSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   LOG_LEVEL: z.enum(logLevels).default('info'),
   TRUST_PROXY: trustProxySchema,
+  DATABASE_URL: databaseUrlSchema,
 });
 
 export type Config = {
@@ -84,6 +149,8 @@ export type Config = {
   logLevel: LogLevel;
   // Пустой список: заголовкам X-Forwarded-* не доверяем.
   trustProxy: string[];
+  // Нет поля: DATABASE_URL не задан, сервер работает без базы.
+  database?: DatabaseSettings;
 };
 
 // Отдельный класс ошибки: по нему server.ts отличает неверные настройки от прочих сбоев.
@@ -111,10 +178,14 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     throw new ConfigError(`Неверные настройки сервера:\n${problems.join('\n')}`);
   }
 
-  return {
+  const config: Config = {
     host: result.data.HOST,
     port: result.data.PORT,
     logLevel: result.data.LOG_LEVEL,
     trustProxy: result.data.TRUST_PROXY,
   };
+  if (result.data.DATABASE_URL !== undefined) {
+    config.database = result.data.DATABASE_URL;
+  }
+  return config;
 }

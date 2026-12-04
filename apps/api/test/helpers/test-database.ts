@@ -1,4 +1,6 @@
+import { readFileSync } from 'node:fs';
 import { PGlite } from '@electric-sql/pglite';
+import { inject } from 'vitest';
 import { drizzle, type PgliteDatabase } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 
@@ -16,7 +18,10 @@ export type TestDatabase = {
 // а файлы тестов и так идут в отдельных процессах, базы между ними не смешиваются.
 export async function createTestDatabase(migrationsFolder: string): Promise<TestDatabase> {
   // Без dataDir база живёт только в памяти и исчезает после close().
-  const client = await PGlite.create();
+  // Открывается из снимка новой пустой базы (database-snapshot.setup.ts): так быстрее, чем initdb
+  // в каждом файле, а база та же самая чистая.
+  const snapshot = readFileSync(inject('emptyDatabaseSnapshot'));
+  const client = await PGlite.create({ loadDataDir: new Blob([snapshot]) });
   const db = drizzle({ client });
 
   // Миграция упала: закрываем базу и отдаём ошибку дальше, чтобы открытая база не осталась висеть.

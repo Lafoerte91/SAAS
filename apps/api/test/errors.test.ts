@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { buildApp } from '../src/app.ts';
@@ -444,10 +444,25 @@ describe('исключение внутри самого обработчика 
   });
 });
 
+// Когда журнал не принимает записи, обработчик ошибок пишет одну постоянную строку в stderr
+// (TASK-014, хвост TASK-010; сама строка проверяется в error-log-fallback.test.ts).
+// Здесь она только засоряла бы вывод прогона, поэтому stderr на время тестов блока заглушён.
+// Проверки тестов от этого не меняются: ответ клиенту и вызовы журнала проверяются как раньше.
+function muteStderr(): void {
+  beforeEach(() => {
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+}
+
 // Пункт 1 «на заметку» из docs/security/TASK-010.md: если внутри catch обёртки
 // падает сама запись в журнал, клиент всё равно получает наше постоянное тело.
 describe('сбой записи в журнал внутри обработчика ошибок', () => {
   let app: FastifyInstance | undefined;
+
+  muteStderr();
 
   afterEach(async () => {
     await app?.close();
@@ -509,6 +524,8 @@ describe('сбой записи в журнал внутри обработчи�
 // поэтому первая бросающая запись идёт из самого обработчика ошибок.
 describe('tester: приёмник журнала бросает на любой записи', () => {
   let app: FastifyInstance | undefined;
+
+  muteStderr();
 
   afterEach(async () => {
     await app?.close();

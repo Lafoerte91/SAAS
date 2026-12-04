@@ -18,12 +18,28 @@ function readConfigOrExit(): Config {
   }
 }
 
+// База подключается, только если задан DATABASE_URL: без него сервер запускается как раньше
+// (/health базу не трогает). Соединения открываются при первом запросе к базе, не при запуске.
+// Почему import внутри функции: драйвер pg и Drizzle грузятся заметное время, а сервер
+// без базы (тесты каркаса запускают его много раз) их не загружает вовсе.
+async function connectDatabaseIfConfigured(app: FastifyInstance, config: Config): Promise<void> {
+  if (config.database === undefined) {
+    return;
+  }
+  const { connectServerDatabase } = await import('./db/connection.ts');
+  const database = connectServerDatabase(config.database, (error) => {
+    app.log.error({ err: error }, 'сбой соединения с базой');
+  });
+  app.addHook('onClose', () => database.close());
+}
+
 const config = readConfigOrExit();
 let app: FastifyInstance | undefined;
 
 try {
   // buildApp тоже внутри try: он может упасть, например если proxy-addr не примет адрес.
   app = buildApp({ logLevel: config.logLevel, trustProxy: config.trustProxy });
+  await connectDatabaseIfConfigured(app, config);
   await app.listen({ host: config.host, port: config.port });
   console.log(`Сервер запущен: http://${config.host}:${config.port}`);
 } catch (error) {

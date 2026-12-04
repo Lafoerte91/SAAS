@@ -1,0 +1,613 @@
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { sql, TransactionRollbackError } from 'drizzle-orm';
+import type { PgliteDatabase } from 'drizzle-orm/pglite';
+import { emailTokenReadColumns, sessionReadColumns, userReadColumns } from '../src/db/index.ts';
+import { createProductTestDatabase, type ProductTestDatabase } from './helpers/product-database.ts';
+import {
+  clientTablesKeyedById,
+  findRlsProblems,
+  tablesWithoutAccountPolicy,
+} from './helpers/rls-guard.ts';
+
+// TASK-014: схема продукта, роли и права (Т-2, Т-5, Т-6, Т-7, Т-9, Т-10) и тест-страж RLS.
+
+const repoRoot = fileURLToPath(new URL('../../../', import.meta.url));
+const readRepoFile = (path: string) => readFileSync(`${repoRoot}${path}`, 'utf8');
+
+type Transaction = Parameters<Parameters<PgliteDatabase['transaction']>[0]>[0];
+
+// Проверка в транзакции, которая всегда откатывается: опытные таблицы и политики не остаются.
+async function inRolledBackTransaction(
+  db: PgliteDatabase,
+  work: (tx: Transaction) => Promise<void>,
+): Promise<void> {
+  const outcome = await db
+    .transaction(async (tx) => {
+      await work(tx);
+      tx.rollback();
+    })
+    .then(
+      () => null,
+      (rejected: unknown) => rejected,
+    );
+  expect(outcome).toBeInstanceOf(TransactionRollbackError);
+}
+
+// Права, которые есть у saas_app на таблицу.
+const allTablePrivileges = [
+  'SELECT',
+  'INSERT',
+  'UPDATE',
+  'DELETE',
+  'TRUNCATE',
+  'REFERENCES',
+  'TRIGGER',
+] as const;
+
+describe('схема продукта, роли и права', () => {
+  let database: ProductTestDatabase;
+
+  beforeAll(async () => {
+    database = await createProductTestDatabase();
+  });
+
+  afterAll(async () => {
+    await database.close();
+  });
+
+  async function rows<T extends Record<string, unknown>>(
+    query: ReturnType<typeof sql>,
+  ): Promise<T[]> {
+    // Тип строк описывает сам тест: каталог PostgreSQL отдаёт строки известного вида.
+    return (await database.db.execute<T>(query)).rows as T[];
+  }
+
+  async function tableNames(): Promise<string[]> {
+    const result = await rows<{ name: string }>(sql`
+      select c.relname as name from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'public' and c.relkind in ('r', 'p') order by c.relname`);
+    return result.map((row) => row.name);
+  }
+
+  describe('тест-страж RLS', () => {
+    it('в схеме продукта каждая таблица клиента защищена', async () => {
+      expect(await findRlsProblems(database.db)).toEqual([]);
+    });
+
+    it('схема продукта: ожидаемые таблицы, пробных таблиц TASK-012 нет', async () => {
+      expect(await tableNames()).toEqual([
+        'accounts',
+        'email_tokens',
+        'memberships',
+        'service_admins',
+        'sessions',
+        'user_accounts',
+        'users',
+      ]);
+    });
+
+    it('исключения стража существуют в схеме и перечислены с причиной', async () => {
+      const names = await tableNames();
+      for (const [table, exception] of Object.entries(tablesWithoutAccountPolicy)) {
+        expect(names).toContain(table);
+        expect(exception.reason.length).toBeGreaterThan(20);
+        expect(exception.columns.length).toBeGreaterThan(0);
+      }
+      for (const table of clientTablesKeyedById) {
+        expect(names).toContain(table);
+      }
+    });
+
+    it('ловит новую таблицу с account_id без защиты', async () => {
+      await inRolledBackTransaction(database.db, async (tx) => {
+        await tx.execute(sql`create table guard_probe (id uuid primary key, account_id uuid)`);
+
+        const problems = await findRlsProblems(tx);
+
+        expect(problems).toEqual(
+          expect.arrayContaining([
+            expect.stringContaining('guard_probe: не включён ENABLE'),
+            expect.stringContaining('guard_probe: не включён FORCE'),
+            expect.stringContaining('guard_probe: политик 0'),
+          ]),
+        );
+      });
+    });
+
+    it('ловит таблицу без FORCE', async () => {
+      await inRolledBackTransaction(database.db, async (tx) => {
+        await tx.execute(sql`alter table memberships no force row level security`);
+
+        expect(await findRlsProblems(tx)).toEqual([
+          'memberships: не включён FORCE ROW LEVEL SECURITY',
+        ]);
+      });
+    });
+
+    it('ловит лишнюю разрешающую политику (USING true)', async () => {
+      await inRolledBackTransaction(database.db, async (tx) => {
+        await tx.execute(
+          sql`create policy open_all on accounts for select to saas_app using (true)`,
+        );
+
+        expect(await findRlsProblems(tx)).toEqual(['accounts: политик 2, нужна ровно одна']);
+      });
+    });
+
+    it('ловит политику, условие которой ослаблено добавкой OR true', async () => {
+      await inRolledBackTransaction(database.db, async (tx) => {
+        await tx.execute(sql`drop policy accounts_account_isolation on accounts`);
+        await tx.execute(sql`
+          create policy accounts_account_isolation on accounts as permissive for all to saas_app
+          using (id = nullif(current_setting('app.account_id', true), '')::uuid or true)
+          with check (id = nullif(current_setting('app.account_id', true), '')::uuid or true)`);
+
+        expect(await findRlsProblems(tx)).toEqual([
+          'accounts: USING и WITH CHECK не одинаковое условие по app.account_id',
+        ]);
+      });
+    });
+
+    it('ловит ослабление только в WITH CHECK', async () => {
+      await inRolledBackTransaction(database.db, async (tx) => {
+        await tx.execute(sql`drop policy memberships_account_isolation on memberships`);
+        await tx.execute(sql`
+          create policy memberships_account_isolation on memberships as permissive for all to saas_app
+          using (account_id = nullif(current_setting('app.account_id', true), '')::uuid)
+          with check (account_id = nullif(current_setting('app.account_id', true), '')::uuid or true)`);
+
+        expect(await findRlsProblems(tx)).toEqual([
+          'memberships: USING и WITH CHECK не одинаковое условие по app.account_id',
+        ]);
+      });
+    });
+
+    it('исключение стража: новая колонка в user_accounts ловится', async () => {
+      await inRolledBackTransaction(database.db, async (tx) => {
+        await tx.execute(sql`alter table user_accounts add column note text`);
+
+        expect(await findRlsProblems(tx)).toEqual([
+          'user_accounts: колонки account_id,note,user_id не совпадают со списком исключения account_id,user_id',
+        ]);
+      });
+    });
+
+    // service_admins без account_id, но в списке исключений: страж сверяет её колонки,
+    // чтобы в таблицу прав администратора не добавили данные незаметно (Р-1, круг 2).
+    it('исключение стража: новая колонка в service_admins ловится', async () => {
+      await inRolledBackTransaction(database.db, async (tx) => {
+        await tx.execute(sql`alter table service_admins add column account_id uuid`);
+
+        expect(await findRlsProblems(tx)).toEqual([
+          'service_admins: колонки account_id,user_id не совпадают со списком исключения user_id',
+        ]);
+      });
+    });
+
+    it('таблица с именем свойства Object (constructor) не считается исключением', async () => {
+      await inRolledBackTransaction(database.db, async (tx) => {
+        await tx.execute(sql`create table "constructor" (id uuid primary key, account_id uuid)`);
+
+        expect(await findRlsProblems(tx)).toEqual(
+          expect.arrayContaining([expect.stringContaining('constructor: не включён ENABLE')]),
+        );
+      });
+    });
+
+    it('ловит политику не для saas_app и с другим условием', async () => {
+      await inRolledBackTransaction(database.db, async (tx) => {
+        await tx.execute(sql`drop policy memberships_account_isolation on memberships`);
+        await tx.execute(
+          sql`create policy wrong on memberships for all to public using (true) with check (true)`,
+        );
+
+        expect(await findRlsProblems(tx)).toEqual([
+          'memberships: политика не FOR ALL TO saas_app',
+          'memberships: USING и WITH CHECK не одинаковое условие по app.account_id',
+        ]);
+      });
+    });
+  });
+
+  describe('ссылки и уникальные ключи таблиц клиента (Т-6, Т-7)', () => {
+    type Executor = Pick<PgliteDatabase, 'execute'>;
+
+    // Таблицы клиента: с колонкой account_id (кроме исключений стража) и accounts.
+    async function clientTables(executor: Executor = database.db): Promise<string[]> {
+      const result = await executor.execute<{ name: string }>(sql`
+        select distinct c.relname as name from pg_class c
+        join pg_namespace n on n.oid = c.relnamespace
+        join pg_attribute a on a.attrelid = c.oid
+        where n.nspname = 'public' and c.relkind in ('r', 'p') and a.attname = 'account_id'`);
+      return [
+        ...result.rows
+          .map((row) => row.name)
+          .filter((name) => !Object.hasOwn(tablesWithoutAccountPolicy, name)),
+        ...clientTablesKeyedById,
+      ];
+    }
+
+    type ForeignKeyRow = {
+      name: string;
+      from: string;
+      to: string;
+      fromColumns: string;
+      toColumns: string;
+    };
+
+    // Внешние ключи между таблицами клиента. Колонки идут в порядке ключа (conkey, confkey):
+    // i-я колонка ссылающейся таблицы ссылается на i-ю колонку целевой.
+    async function clientForeignKeys(executor: Executor): Promise<ForeignKeyRow[]> {
+      const client = await clientTables(executor);
+      const keys = await executor.execute<ForeignKeyRow>(sql`
+        select con.conname as name, src.relname as "from", dst.relname as "to",
+          array_to_string(array(
+            select a.attname from unnest(con.conkey) with ordinality as k(attnum, position)
+            join pg_attribute a on a.attrelid = con.conrelid and a.attnum = k.attnum
+            order by k.position), ',') as "fromColumns",
+          array_to_string(array(
+            select a.attname from unnest(con.confkey) with ordinality as k(attnum, position)
+            join pg_attribute a on a.attrelid = con.confrelid and a.attnum = k.attnum
+            order by k.position), ',') as "toColumns"
+        from pg_constraint con
+        join pg_class src on src.oid = con.conrelid
+        join pg_class dst on dst.oid = con.confrelid
+        join pg_namespace n on n.oid = src.relnamespace
+        where con.contype = 'f' and n.nspname = 'public'`);
+      return keys.rows.filter((key) => client.includes(key.from) && client.includes(key.to));
+    }
+
+    // Ссылки, где account_id не ссылается на номер аккаунта целевой таблицы.
+    // Сравниваются пары колонок по порядку: (account_id, user_id) → (user_id, account_id)
+    // содержит account_id с обеих сторон, но связывает номер аккаунта с номером пользователя.
+    async function foreignKeyProblems(executor: Executor): Promise<string[]> {
+      const problems: string[] = [];
+      for (const key of await clientForeignKeys(executor)) {
+        const accountColumnOfTarget = clientTablesKeyedById.includes(key.to) ? 'id' : 'account_id';
+        const from = key.fromColumns.split(',');
+        const to = key.toColumns.split(',');
+        const paired = from.some(
+          (column, index) => column === 'account_id' && to[index] === accountColumnOfTarget,
+        );
+        if (!paired) {
+          problems.push(
+            `${key.name}: account_id не ссылается на ${key.to}.${accountColumnOfTarget}`,
+          );
+        }
+      }
+      return problems;
+    }
+
+    it('внешний ключ между таблицами клиента связывает account_id с номером аккаунта цели', async () => {
+      const names = (await clientForeignKeys(database.db)).map((key) => key.name);
+
+      // Сейчас такая ссылка одна: memberships → accounts. Проверка сработает и на будущих.
+      expect(names).toContain('memberships_account_id_fk');
+      expect(await foreignKeyProblems(database.db)).toEqual([]);
+    });
+
+    it('текущий аккаунт сессии ссылается на указатель, SET NULL только для current_account_id', async () => {
+      const definitions = await rows<{ definition: string }>(sql`
+        select pg_get_constraintdef(oid) as definition from pg_constraint
+        where conname = 'sessions_current_account_fk'`);
+
+      // Список колонок у SET NULL Drizzle не описывает, он дописан в миграцию 0002 руками.
+      expect(definitions).toEqual([
+        {
+          definition:
+            'FOREIGN KEY (user_id, current_account_id) REFERENCES user_accounts(user_id, account_id) ON DELETE SET NULL (current_account_id)',
+        },
+      ]);
+    });
+
+    it('ловит составную ссылку, где account_id стоит в паре не с account_id', async () => {
+      await inRolledBackTransaction(database.db, async (tx) => {
+        await tx.execute(sql`
+          create table fk_probe (
+            account_id uuid not null,
+            user_id uuid not null,
+            constraint fk_probe_membership_fk foreign key (account_id, user_id)
+              references memberships (user_id, account_id)
+          )`);
+
+        expect(await foreignKeyProblems(tx)).toEqual([
+          'fk_probe_membership_fk: account_id не ссылается на memberships.account_id',
+        ]);
+      });
+    });
+
+    it('уникальные ключи таблиц клиента включают account_id (кроме случайного id)', async () => {
+      const client = await clientTables();
+      const indexes = await rows<{ table: string; name: string; columns: string }>(sql`
+        select t.relname as "table", i.relname as name,
+          (select string_agg(attname, ',') from pg_attribute
+             where attrelid = t.oid and attnum = any(ix.indkey)) as columns
+        from pg_index ix
+        join pg_class t on t.oid = ix.indrelid
+        join pg_class i on i.oid = ix.indexrelid
+        join pg_namespace n on n.oid = t.relnamespace
+        where ix.indisunique and n.nspname = 'public'`);
+
+      for (const index of indexes.filter((item) => client.includes(item.table))) {
+        const columns = index.columns.split(',');
+        const accountColumn = clientTablesKeyedById.includes(index.table) ? 'id' : 'account_id';
+        // Первичный ключ из одного id допустим: значение случайное (gen_random_uuid), клиент его не выбирает.
+        const isRandomId = columns.length === 1 && columns[0] === 'id';
+        expect(isRandomId || columns.includes(accountColumn), index.name).toBe(true);
+      }
+    });
+  });
+
+  describe('типы колонок (ТЗ, раздел 9)', () => {
+    type ColumnRow = { table: string; column: string; type: string };
+
+    async function columns(): Promise<ColumnRow[]> {
+      return rows<ColumnRow>(sql`
+        select table_name as "table", column_name as column, data_type as type
+        from information_schema.columns where table_schema = 'public'`);
+    }
+
+    it('идентификаторы UUID', async () => {
+      const ids = (await columns()).filter(
+        (column) => column.column === 'id' || column.column.endsWith('_id'),
+      );
+
+      expect(ids.length).toBeGreaterThan(5);
+      for (const column of ids) {
+        expect(column.type, `${column.table}.${column.column}`).toBe('uuid');
+      }
+    });
+
+    it('даты с часовым поясом', async () => {
+      const dates = (await columns()).filter((column) => column.column.endsWith('_at'));
+
+      expect(dates.length).toBeGreaterThan(5);
+      for (const column of dates) {
+        expect(column.type, `${column.table}.${column.column}`).toBe('timestamp with time zone');
+      }
+    });
+
+    it('деньги в accounts целым числом копеек (bigint)', async () => {
+      const money = (await columns()).filter((column) => column.column.endsWith('_kopecks'));
+
+      expect(money.map((column) => column.column).sort()).toEqual([
+        'balance_kopecks',
+        'low_balance_threshold_kopecks',
+      ]);
+      for (const column of money) {
+        expect(column.type).toBe('bigint');
+      }
+    });
+  });
+
+  describe('роли (Т-2, Т-9)', () => {
+    type RoleRow = {
+      name: string;
+      superuser: boolean;
+      bypassRls: boolean;
+      inherit: boolean;
+      login: boolean;
+      createRole: boolean;
+      createDb: boolean;
+      hasPassword: boolean;
+    };
+
+    async function role(name: string): Promise<RoleRow | undefined> {
+      const [row] = await rows<RoleRow>(sql`
+        select rolname as name, rolsuper as superuser, rolbypassrls as "bypassRls",
+               rolinherit as inherit, rolcanlogin as login, rolcreaterole as "createRole",
+               rolcreatedb as "createDb", rolpassword is not null as "hasPassword"
+        from pg_authid where rolname = ${name}`);
+      return row;
+    }
+
+    it('saas_app: вход есть, без суперпользователя, BYPASSRLS, INHERIT, создания ролей и баз', async () => {
+      expect(await role('saas_app')).toEqual({
+        name: 'saas_app',
+        superuser: false,
+        bypassRls: false,
+        inherit: false,
+        login: true,
+        createRole: false,
+        createDb: false,
+        // Пароль задаёт init-roles.sh из окружения, файл инициализации паролей не содержит.
+        hasPassword: false,
+      });
+    });
+
+    it('saas_owner: вход есть, не суперпользователь, без BYPASSRLS', async () => {
+      expect(await role('saas_owner')).toMatchObject({
+        superuser: false,
+        bypassRls: false,
+        login: true,
+        createRole: false,
+        createDb: false,
+        hasPassword: false,
+      });
+    });
+
+    it('saas_app не член никакой роли, в том числе saas_owner', async () => {
+      const memberOf = await rows<{ name: string }>(sql`
+        select r.rolname as name from pg_auth_members m
+        join pg_roles r on r.oid = m.roleid
+        join pg_roles u on u.oid = m.member
+        where u.rolname = 'saas_app'`);
+
+      expect(memberOf).toEqual([]);
+    });
+  });
+
+  describe('владелец и права (Т-9, Т-10)', () => {
+    it('владелец базы, схемы public и всех таблиц продукта: saas_owner', async () => {
+      const [owners] = await rows<{ database: string; schema: string }>(sql`
+        select (select pg_get_userbyid(datdba) from pg_database where datname = current_database()) as database,
+               (select pg_get_userbyid(nspowner) from pg_namespace where nspname = 'public') as schema`);
+      const tableOwners = await rows<{ owner: string }>(sql`
+        select distinct pg_get_userbyid(c.relowner) as owner from pg_class c
+        join pg_namespace n on n.oid = c.relnamespace
+        where n.nspname = 'public' and c.relkind in ('r', 'p', 'i', 'S', 'v')`);
+
+      expect(owners).toEqual({ database: 'saas_owner', schema: 'saas_owner' });
+      expect(tableOwners).toEqual([{ owner: 'saas_owner' }]);
+    });
+
+    it('saas_app: нет CREATE и TEMP на базу, нет CREATE на схему public, есть USAGE', async () => {
+      const [privileges] = await rows<Record<string, boolean>>(sql`
+        select has_database_privilege('saas_app', current_database(), 'CREATE') as "dbCreate",
+               has_database_privilege('saas_app', current_database(), 'TEMP') as "dbTemp",
+               has_database_privilege('saas_app', current_database(), 'CONNECT') as "dbConnect",
+               has_schema_privilege('saas_app', 'public', 'CREATE') as "schemaCreate",
+               has_schema_privilege('saas_app', 'public', 'USAGE') as "schemaUsage",
+               has_schema_privilege('saas_app', 'drizzle', 'USAGE') as "migrationsUsage"`);
+
+      expect(privileges).toEqual({
+        dbCreate: false,
+        dbTemp: false,
+        dbConnect: true,
+        schemaCreate: false,
+        schemaUsage: true,
+        migrationsUsage: false,
+      });
+    });
+
+    it('saas_app: на каждой таблице только нужные права, без TRUNCATE, REFERENCES, TRIGGER', async () => {
+      const granted: Record<string, string[]> = {};
+      for (const table of await tableNames()) {
+        granted[table] = [];
+        for (const privilege of allTablePrivileges) {
+          const [row] = await rows<{ has: boolean }>(
+            sql`select has_table_privilege('saas_app', ${`public.${table}`}, ${privilege}) as has`,
+          );
+          if (row?.has === true) {
+            granted[table].push(privilege);
+          }
+        }
+      }
+
+      expect(granted).toEqual({
+        accounts: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'],
+        memberships: ['SELECT', 'INSERT', 'UPDATE', 'DELETE'],
+        // Указатель удаляется только каскадом от memberships, DELETE не нужен (Н-4).
+        user_accounts: ['SELECT', 'INSERT'],
+        // Администраторов сервиса добавляет только владелец saas_owner (Р-1, круг 2).
+        service_admins: ['SELECT'],
+        // UPDATE на users, sessions, email_tokens выдан по колонкам, а не на таблицу:
+        // см. тест ниже.
+        users: ['SELECT', 'INSERT'],
+        sessions: ['SELECT', 'INSERT', 'DELETE'],
+        email_tokens: ['SELECT', 'INSERT', 'DELETE'],
+      });
+    });
+
+    // Колонки таблицы, которые saas_app может менять (UPDATE), по алфавиту.
+    async function updatableColumns(table: string): Promise<string[]> {
+      const columnRows = await rows<{ name: string }>(sql`
+        select column_name as name from information_schema.columns
+        where table_schema = 'public' and table_name = ${table} order by column_name`);
+      const updatable: string[] = [];
+      for (const { name } of columnRows) {
+        const [row] = await rows<{ has: boolean }>(
+          sql`select has_column_privilege('saas_app', ${`public.${table}`}, ${name}, 'UPDATE') as has`,
+        );
+        if (row?.has === true) {
+          updatable.push(name);
+        }
+      }
+      return updatable;
+    }
+
+    it('saas_app: UPDATE на users только по колонкам email, password_hash, email_verified_at', async () => {
+      expect(await updatableColumns('users')).toEqual([
+        'email',
+        'email_verified_at',
+        'password_hash',
+      ]);
+    });
+
+    // Н-4: владелец сессии и хеш её идентификатора не меняются никогда (смена идентификатора
+    // это новая строка), у ссылки из письма меняется только отметка об использовании.
+    it('saas_app: UPDATE на sessions только current_account_id и expires_at', async () => {
+      expect(await updatableColumns('sessions')).toEqual(['current_account_id', 'expires_at']);
+    });
+
+    it('saas_app: UPDATE на email_tokens только used_at', async () => {
+      expect(await updatableColumns('email_tokens')).toEqual(['used_at']);
+    });
+
+    it('saas_app: UPDATE по колонкам на остальных таблицах без политики не выдан', async () => {
+      expect(await updatableColumns('user_accounts')).toEqual([]);
+      expect(await updatableColumns('service_admins')).toEqual([]);
+    });
+
+    it('флага администратора в users нет: он в таблице service_admins (Р-1, круг 2)', async () => {
+      const columnRows = await rows<{ name: string }>(sql`
+        select column_name as name from information_schema.columns
+        where table_schema = 'public' and table_name = 'users' order by column_name`);
+
+      expect(columnRows.map((row) => row.name)).toEqual([
+        'created_at',
+        'email',
+        'email_verified_at',
+        'id',
+        'password_hash',
+      ]);
+    });
+
+    it('функции в схеме public saas_app не исполняет по праву PUBLIC (права по умолчанию)', async () => {
+      await inRolledBackTransaction(database.db, async (tx) => {
+        await tx.execute(sql`set local role saas_owner`);
+        await tx.execute(
+          sql`create function public.guard_fn() returns int language sql as 'select 1'`,
+        );
+        const result = await tx.execute<{ has: boolean }>(
+          sql`select has_function_privilege('saas_app', 'public.guard_fn()', 'EXECUTE') as has`,
+        );
+
+        expect(result.rows[0]?.has).toBe(false);
+      });
+    });
+  });
+
+  describe('чтение по умолчанию без хешей (Т-10)', () => {
+    it('колонки чтения users, sessions, email_tokens не содержат хешей', () => {
+      const names = [
+        ...Object.values(userReadColumns),
+        ...Object.values(sessionReadColumns),
+        ...Object.values(emailTokenReadColumns),
+      ].map((column) => column.name);
+
+      expect(names.length).toBeGreaterThan(5);
+      expect(names.filter((name) => /hash/i.test(name))).toEqual([]);
+    });
+  });
+
+  describe('файл инициализации базы и docker-compose', () => {
+    const rolesSql = readRepoFile('apps/api/db-init/roles.sql');
+    const initScript = readRepoFile('apps/api/db-init/init-roles.sh');
+    const compose = readRepoFile('docker-compose.yml');
+    const envExample = readRepoFile('.env.example');
+
+    it('паролей в файлах инициализации нет, пароли берутся из окружения', () => {
+      expect(rolesSql).not.toMatch(/password\s+'/i);
+      expect(initScript).not.toMatch(/password\s+'/i);
+      expect(initScript).toContain('"$SAAS_OWNER_PASSWORD"');
+      expect(initScript).toContain('"$SAAS_APP_PASSWORD"');
+    });
+
+    it('docker-compose подключает файл инициализации и передаёт пароли ролей из .env', () => {
+      expect(compose).toContain('./apps/api/db-init/init-roles.sh:/docker-entrypoint-initdb.d/');
+      expect(compose).toContain('./apps/api/db-init/roles.sql:/db-init/roles.sql:ro');
+      expect(compose).toMatch(/SAAS_OWNER_PASSWORD: \$\{SAAS_OWNER_PASSWORD:\?/);
+      expect(compose).toMatch(/SAAS_APP_PASSWORD: \$\{SAAS_APP_PASSWORD:\?/);
+    });
+
+    it('.env.example: DATABASE_URL и пароли ролей без значений', () => {
+      for (const name of ['DATABASE_URL', 'SAAS_OWNER_PASSWORD', 'SAAS_APP_PASSWORD']) {
+        // \r?: в рабочей копии Windows строки файла кончаются на \r\n.
+        expect(envExample).toMatch(new RegExp(`^${name}=\\r?$`, 'm'));
+      }
+    });
+  });
+});
