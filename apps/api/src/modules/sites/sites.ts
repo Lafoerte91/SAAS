@@ -1,6 +1,6 @@
 import { and, asc, count, eq, ne, sql } from 'drizzle-orm';
 import { generateSiteKey, type Site } from '@saas/shared';
-import { sites, type Transaction } from '../../db/index.ts';
+import { siteKeys, sites, type Transaction } from '../../db/index.ts';
 import { checkedId } from '../../ids.ts';
 import { insertDefaultWidgetSettings } from '../widget/settings.ts';
 
@@ -105,6 +105,9 @@ export async function createSite(
   if (row === undefined) {
     throw new Error('сайт не создан');
   }
+  // Указатель ключа для публичных адресов виджета (TASK-022): в той же транзакции,
+  // сайт без указателя не появится.
+  await tx.insert(siteKeys).values({ siteKey: row.siteKey, accountId: account, siteId: row.id });
   await insertDefaultWidgetSettings(tx, account, row.id);
   return toSite(row);
 }

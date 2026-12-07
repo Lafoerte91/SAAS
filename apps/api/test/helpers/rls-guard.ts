@@ -34,6 +34,15 @@ export const tablesWithoutAccountPolicy: Readonly<Record<string, GuardException>
       'роль приложения только читает, строки добавляет владелец saas_owner',
     columns: ['user_id'],
   },
+  // TASK-022. Почему без политики: скрипт виджета приходит без сессии, и аккаунт сайта ещё
+  // не известен. sites под RLS без аккаунта пуста, поэтому сайт ищется здесь (withoutAccount),
+  // а дальше вся работа идёт через withAccount(аккаунт сайта), то есть под политикой.
+  site_keys: {
+    reason:
+      'указатель «ключ сайта → аккаунт и сайт» без данных клиента (TASK-022, как user_accounts): ' +
+      'по нему публичные адреса виджета находят сайт, когда сессии и аккаунта нет',
+    columns: ['account_id', 'site_id', 'site_key'],
+  },
 };
 
 // Точное условие политики в том виде, как его отдаёт pg_policies (qual и with_check).

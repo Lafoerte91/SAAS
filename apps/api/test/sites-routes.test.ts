@@ -166,7 +166,7 @@ describe('сайты: добавление, список, изменение, у
     const response = await call(app, 'GET', `/api/sites/${site.id}`, { cookie: owner.cookie });
 
     expect(response.statusCode).toBe(200);
-    expect(response.json()).toEqual({ site, widgetScriptUrl: `${ORIGIN}/widget.js` });
+    expect(response.json()).toEqual({ site, widgetScriptUrl: `${ORIGIN}/api/widget.js` });
   });
 
   it('неверный домен и адрес с путём: 400 с именем поля', async () => {

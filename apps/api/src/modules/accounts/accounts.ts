@@ -94,6 +94,19 @@ export async function readRoleInAccount(
   return row?.role;
 }
 
+// Часовой пояс аккаунта (например Europe/Moscow): по нему считаются дни в счётчиках
+// виджета (TASK-022). undefined: аккаунта нет или он другой (политика RLS).
+export async function readAccountTimezone(
+  tx: Transaction,
+  accountId: string,
+): Promise<string | undefined> {
+  const [row] = await tx
+    .select({ timezone: accounts.timezone })
+    .from(accounts)
+    .where(eq(accounts.id, checkedId(accountId)));
+  return row?.timezone;
+}
+
 async function readAccountOfUser(
   accountId: string,
   userId: string,

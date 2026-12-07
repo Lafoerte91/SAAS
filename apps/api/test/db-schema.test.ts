@@ -83,10 +83,13 @@ describe('схема продукта, роли и права', () => {
         'memberships',
         'service_admins',
         'sessions',
+        'site_keys',
         'sites',
         'user_accounts',
         'users',
+        'visits',
         'widget_settings',
+        'widget_stats_daily',
       ]);
     });
 
@@ -512,6 +515,11 @@ describe('схема продукта, роли и права', () => {
         // вместе с сайтом, поэтому DELETE на widget_settings не выдан.
         sites: ['SELECT', 'INSERT', 'DELETE'],
         widget_settings: ['SELECT', 'INSERT'],
+        // TASK-022. Указатель ключа удаляется только каскадом вместе с сайтом.
+        // Визиты пока только создаются и читаются. Счётчики меняются по колонкам (тест ниже).
+        site_keys: ['SELECT', 'INSERT'],
+        visits: ['SELECT', 'INSERT'],
+        widget_stats_daily: ['SELECT', 'INSERT'],
       });
     });
 
@@ -551,8 +559,27 @@ describe('схема продукта, роли и права', () => {
     });
 
     // TASK-021: ключ сайта, аккаунт и номер сайта не меняются никогда.
-    it('saas_app: UPDATE на sites только domain и metrika_counter_id', async () => {
-      expect(await updatableColumns('sites')).toEqual(['domain', 'metrika_counter_id']);
+    // TASK-022: время сигнала скрипта last_seen_at, только эта колонка.
+    it('saas_app: UPDATE на sites только domain, last_seen_at и metrika_counter_id', async () => {
+      expect(await updatableColumns('sites')).toEqual([
+        'domain',
+        'last_seen_at',
+        'metrika_counter_id',
+      ]);
+    });
+
+    // TASK-022: счётчики дня меняются только прибавлением; сайт, аккаунт и дата строки нет.
+    it('saas_app: UPDATE на widget_stats_daily только счётчики', async () => {
+      expect(await updatableColumns('widget_stats_daily')).toEqual([
+        'exit_shows',
+        'loads',
+        'opens',
+        'timer_shows',
+      ]);
+    });
+
+    it('saas_app: UPDATE на visits не выдан', async () => {
+      expect(await updatableColumns('visits')).toEqual([]);
     });
 
     it('saas_app: UPDATE на widget_settings только settings и updated_at', async () => {
@@ -562,6 +589,7 @@ describe('схема продукта, роли и права', () => {
     it('saas_app: UPDATE по колонкам на остальных таблицах без политики не выдан', async () => {
       expect(await updatableColumns('user_accounts')).toEqual([]);
       expect(await updatableColumns('service_admins')).toEqual([]);
+      expect(await updatableColumns('site_keys')).toEqual([]);
     });
 
     it('флага администратора в users нет: он в таблице service_admins (Р-1, круг 2)', async () => {

@@ -46,3 +46,15 @@ export {
   widgetStyles,
   type WidgetSettings,
 } from './widget-settings.ts';
+export {
+  createVisitRequestSchema,
+  createVisitResponseSchema,
+  messengerPlatforms,
+  widgetApiLimits,
+  widgetEventRequestSchema,
+  widgetEventTypes,
+  widgetPublicSettingsResponseSchema,
+  type CreateVisitRequest,
+  type VisitInput,
+  type WidgetPublicSettingsResponse,
+} from './widget-api.ts';

@@ -22,8 +22,9 @@ export type SitesSettings = {
   url: string;
 };
 
-// Путь скрипта виджета. Точный адрес задаёт TASK-022/023; менять только здесь.
-const WIDGET_SCRIPT_PATH = '/widget.js';
+// Путь скрипта виджета (решение TASK-022). Под /api, как все адреса сервера (ТЗ 4.1):
+// файл отдаёт сервер (TASK-023), а не сборка кабинета. Менять только здесь.
+const WIDGET_SCRIPT_PATH = '/api/widget.js';
 
 // Тела запросов сайтов маленькие (домен и номер счётчика).
 const routeOptions = { bodyLimit: 4096 };

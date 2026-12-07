@@ -2,6 +2,7 @@ import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { HttpError } from './http-error.ts';
 import { registerAuthRoutes, type AuthSettings } from './modules/auth/routes.ts';
 import { registerSitesRoutes } from './modules/sites/routes.ts';
+import { registerWidgetPublicRoutes, type WidgetLimits } from './modules/widget/public-routes.ts';
 import { registerWidgetRoutes } from './modules/widget/routes.ts';
 
 // Маршруты для кабинета под общим префиксом /api (ТЗ 4.1). /health остаётся без префикса.
@@ -9,10 +10,16 @@ import { registerWidgetRoutes } from './modules/widget/routes.ts';
 // - проверка заголовка Origin у изменяющих запросов (ТЗ 11, требование 16);
 // - Cache-Control: no-store: ответы с данными пользователя не сохраняются в кэше браузера и прокси.
 // CORS не включается: кабинет и API на одном адресе, чужим сайтам ответы читать не нужно.
+//
+// Исключение: публичные адреса скрипта виджета /api/widget/... (TASK-022). Они в отдельном
+// плагине со своей защитой (modules/widget/public-routes.ts): Origin сверяется с доменом
+// сайта, CORS только для него. Хуки плагина кабинета на них не действуют, и наоборот.
 
 export type ApiSettings = AuthSettings & {
   // Точный список значений Origin, с которых принимаются изменяющие запросы.
   origins: string[];
+  // Пределы частоты адресов виджета. Не заданы: значения по умолчанию (задают тесты).
+  widgetLimits?: Partial<WidgetLimits>;
 };
 
 // Методы, которые ничего не меняют. Остальные (POST, PUT, PATCH, DELETE и любые другие)
@@ -50,5 +57,11 @@ export function registerApi(app: FastifyInstance, settings: ApiSettings): void {
       registerWidgetRoutes(api);
     },
     { prefix: '/api' },
+  );
+  app.register(
+    async (widget) => {
+      registerWidgetPublicRoutes(widget, settings.widgetLimits);
+    },
+    { prefix: '/api/widget' },
   );
 }

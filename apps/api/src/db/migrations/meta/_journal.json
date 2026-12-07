@@ -29,6 +29,20 @@
       "when": 1796633894366,
       "tag": "0003_sites_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796641570538,
+      "tag": "0004_widget",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1796641578741,
+      "tag": "0005_widget_grants",
+      "breakpoints": true
     }
   ]
 }

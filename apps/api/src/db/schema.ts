@@ -3,7 +3,9 @@ import {
   bigint,
   boolean,
   check,
+  date,
   foreignKey,
+  integer,
   jsonb,
   pgPolicy,
   pgRole,
@@ -105,6 +107,9 @@ export const sites = pgTable(
     unique('sites_account_domain_unique').on(table.accountId, table.domain),
     // Цель для ссылки (account_id, site_id) из таблиц сайта: так ссылка проверяет и аккаунт (Т-6).
     unique('sites_account_id_id_unique').on(table.accountId, table.id),
+    // Цель для ссылки из указателя site_keys (TASK-022): указатель совпадает с сайтом
+    // и по ключу, а не только по аккаунту и номеру.
+    unique('sites_account_id_id_site_key_unique').on(table.accountId, table.id, table.siteKey),
     check('sites_site_key_check', sql`${table.siteKey} ~ '^[A-Za-z0-9]{24}$'`),
     accountIsolation('sites_account_isolation', table.accountId),
   ],
@@ -132,6 +137,77 @@ export const widgetSettings = pgTable(
     }).onDelete('cascade'),
     check('widget_settings_settings_check', sql`jsonb_typeof(${table.settings}) = 'object'`),
     accountIsolation('widget_settings_account_isolation', table.accountId),
+  ],
+);
+
+// Счётчики виджета по сайту и дню (ТЗ 7.10, TASK-022): загрузки, открытия окна выбора,
+// показы окна по таймеру и окна при уходе. Скрипт сообщает о событии, сервер прибавляет единицу.
+// date: день по часовому поясу аккаунта (решение TASK-022).
+export const widgetStatsDaily = pgTable(
+  'widget_stats_daily',
+  {
+    accountId: uuid('account_id').notNull(),
+    siteId: uuid('site_id').notNull(),
+    date: date('date', { mode: 'string' }).notNull(),
+    loads: integer('loads').notNull().default(0),
+    opens: integer('opens').notNull().default(0),
+    timerShows: integer('timer_shows').notNull().default(0),
+    exitShows: integer('exit_shows').notNull().default(0),
+  },
+  (table) => [
+    // Уникальность (site_id, date) из ТЗ 9: ключ начинается с account_id по правилу Т-7,
+    // одна строка на сайт и день всё равно, сайт принадлежит одному аккаунту.
+    primaryKey({
+      name: 'widget_stats_daily_pk',
+      columns: [table.accountId, table.siteId, table.date],
+    }),
+    foreignKey({
+      name: 'widget_stats_daily_site_fk',
+      columns: [table.accountId, table.siteId],
+      foreignColumns: [sites.accountId, sites.id],
+    }).onDelete('cascade'),
+    accountIsolation('widget_stats_daily_account_isolation', table.accountId),
+  ],
+);
+
+// Визит: клик посетителя по мессенджеру в виджете (ТЗ 7.5, TASK-022). Код визита уходит
+// в ссылку на бота, бот по нему связывает чат с визитом (TASK-024). Код живёт 7 дней.
+export const visits = pgTable(
+  'visits',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    accountId: uuid('account_id').notNull(),
+    siteId: uuid('site_id').notNull(),
+    // Мессенджер, по которому кликнул посетитель: клики по Telegram и MAX считаются
+    // по визитам (ТЗ 7.10). В списке колонок ТЗ 9 его нет, добавлен этой задачей.
+    platform: text('platform', { enum: ['telegram', 'max'] }).notNull(),
+    // 16 символов A-Z a-z 0-9 (generateVisitCode).
+    code: text('code').notNull(),
+    clientIdYm: text('client_id_ym'),
+    utmSource: text('utm_source'),
+    utmMedium: text('utm_medium'),
+    utmCampaign: text('utm_campaign'),
+    utmContent: text('utm_content'),
+    utmTerm: text('utm_term'),
+    yclid: text('yclid'),
+    referrer: text('referrer'),
+    landingUrl: text('landing_url'),
+    pageUrl: text('page_url').notNull(),
+    createdAt: timestamptz('created_at').notNull().defaultNow(),
+    expiresAt: timestamptz('expires_at').notNull(),
+  },
+  (table) => [
+    // Код уникален в аккаунте (Т-7). Почему не во всём сервисе: бот, получивший код,
+    // принадлежит аккаунту, и визит ищется внутри этого аккаунта (withAccount).
+    unique('visits_account_code_unique').on(table.accountId, table.code),
+    foreignKey({
+      name: 'visits_site_fk',
+      columns: [table.accountId, table.siteId],
+      foreignColumns: [sites.accountId, sites.id],
+    }).onDelete('cascade'),
+    check('visits_code_check', sql`${table.code} ~ '^[A-Za-z0-9]{16}$'`),
+    check('visits_platform_check', sql`${table.platform} in ('telegram', 'max')`),
+    accountIsolation('visits_account_isolation', table.accountId),
   ],
 );
 
@@ -227,6 +303,30 @@ export const userAccounts = pgTable(
       name: 'user_accounts_membership_fk',
       columns: [table.accountId, table.userId],
       foreignColumns: [memberships.accountId, memberships.userId],
+    }).onDelete('cascade'),
+  ],
+);
+
+// Указатель «ключ сайта → аккаунт и сайт» (TASK-022, по образцу user_accounts).
+// Зачем: скрипт виджета приходит без сессии, по одному ключу сайта. sites под RLS,
+// и без аккаунта (withoutAccount) в ней не видно ни одной строки. Здесь только ключ
+// и два номера, данных клиента нет, поэтому политики по аккаунту нет.
+// Найдя аккаунт здесь, публичные адреса работают дальше через withAccount(аккаунт сайта),
+// то есть под политикой. Строку пишет создание сайта в той же транзакции.
+// Ссылка на sites(account_id, id, site_key): указатель не может вести ключ к чужому сайту,
+// а при удалении сайта удаляется сам (cascade).
+export const siteKeys = pgTable(
+  'site_keys',
+  {
+    siteKey: text('site_key').primaryKey(),
+    accountId: uuid('account_id').notNull(),
+    siteId: uuid('site_id').notNull(),
+  },
+  (table) => [
+    foreignKey({
+      name: 'site_keys_site_fk',
+      columns: [table.accountId, table.siteId, table.siteKey],
+      foreignColumns: [sites.accountId, sites.id, sites.siteKey],
     }).onDelete('cascade'),
   ],
 );

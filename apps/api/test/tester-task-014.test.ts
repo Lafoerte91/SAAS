@@ -12,7 +12,9 @@ import {
   sites,
   userAccounts,
   users,
+  visits,
   widgetSettings,
+  widgetStatsDaily,
   withAccount,
   withoutAccount,
 } from '../src/db/index.ts';
@@ -90,6 +92,16 @@ describe('tester: TASK-014', () => {
     await db
       .insert(widgetSettings)
       .values({ siteId, accountId: accountA, settings: { style: 'strict' } });
+    // TASK-022: то же для визитов и счётчиков виджета.
+    await db.insert(visits).values({
+      accountId: accountA,
+      siteId,
+      platform: 'telegram',
+      code: 'C'.repeat(16),
+      pageUrl: 'https://a.ru/',
+      expiresAt: new Date(),
+    });
+    await db.insert(widgetStatsDaily).values({ accountId: accountA, siteId, date: '2026-12-01' });
   });
 
   afterAll(async () => {
