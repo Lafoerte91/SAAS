@@ -62,35 +62,21 @@ describe('devApiUrl: неверные значения (tester)', () => {
     },
   );
 
-  it('адрес с пробелами по краям: либо ошибка, либо результат читается как адрес http', () => {
-    // ТЗ не задаёт, обрезать ли пробелы; проверяем, что прокси не получит мусор.
-    let result: string | undefined;
-    try {
-      result = devApiUrl(' http://127.0.0.1:3000 ');
-    } catch (error) {
-      expect(String(error)).toContain('CABINET_DEV_API_URL');
-      return;
-    }
-    expect(new URL(result).protocol).toBe('http:');
+  it('адрес с пробелами по краям: пробелы обрезаются (TASK-013)', () => {
+    // Было «либо ошибка, либо адрес http»; TASK-013 задала правило: пробелы обрезаются.
+    expect(devApiUrl(' http://127.0.0.1:3000 ')).toBe('http://127.0.0.1:3000');
   });
 
   it('http:// без хоста: ошибка', () => {
     expect(() => devApiUrl('http://')).toThrow('CABINET_DEV_API_URL');
   });
 
-  it('адрес http с логином и паролем: если отклонён, логина и пароля нет в тексте ошибки', () => {
-    // ТЗ не запрещает такой адрес для прокси разработки. Важно одно: секрет не уходит в текст ошибки.
-    const value = 'http://user_secret:pass_secret@127.0.0.1:3000';
-    let result: string | undefined;
-    try {
-      result = devApiUrl(value);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      expect(message).not.toContain('user_secret');
-      expect(message).not.toContain('pass_secret');
-      return;
-    }
-    expect(result).toBe(value);
+  it('адрес http с логином и паролем: отклонён, логина и пароля нет в тексте ошибки (TASK-013)', () => {
+    // Было «если отклонён»; TASK-013 задала правило: такой адрес отклоняется всегда.
+    const message = errorMessage('http://user_secret:pass_secret@127.0.0.1:3000');
+    expect(message).toContain('CABINET_DEV_API_URL');
+    expect(message).not.toContain('user_secret');
+    expect(message).not.toContain('pass_secret');
   });
 
   it('неверный адрес с логином и паролем: ошибка, логина и пароля нет в тексте', () => {

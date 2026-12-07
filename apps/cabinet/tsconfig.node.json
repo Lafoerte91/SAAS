@@ -1,5 +1,11 @@
 {
   // Настройки сборки и тестов: выполняются в Node.
   "extends": "../../tsconfig.base.json",
-  "include": ["vite.config.ts", "vitest.config.ts", "dev-api-url.ts"]
+  "include": [
+    "vite.config.ts",
+    "vitest.config.ts",
+    "dev-api-url.ts",
+    "test/eslint-rules.test.ts",
+    "test/tester-task-013-eslint.test.ts"
+  ]
 }

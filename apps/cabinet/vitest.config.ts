@@ -10,5 +10,8 @@ export default defineProject({
     // Компонентам нужен браузерный DOM. happy-dom, а не jsdom:
     // текущий jsdom требует Node 22.22+, а проект работает на Node ^22.13.
     environment: 'happy-dom',
+    // Адрес страницы в тестах. Без него у happy-dom адрес about:blank, а apiRequest
+    // сверяет путь запроса с адресом своего сервера (window.location.origin).
+    environmentOptions: { happyDOM: { url: 'https://cabinet.example/' } },
   },
 });

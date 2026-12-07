@@ -42,8 +42,69 @@ export class ApiError extends Error {
   }
 }
 
+// Ошибка программиста: путь запроса ведёт не на наш сервер или собран неверно.
+// Отдельный класс, а не ApiError: это не сбой сети или сервера, человеку её показывать
+// не нужно, её нужно исправить в коде. Сам путь в текст не пишем: в нём могут быть данные.
+export class ApiPathError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ApiPathError';
+  }
+}
+
+// Куда кабинету можно ходить: всё под /api/ и адрес /health.
+function isAllowedPathname(pathname: string): boolean {
+  return pathname.startsWith('/api/') || pathname === '/health';
+}
+
+// Проверяет путь до вызова fetch (находка Н-2, docs/security/TASK-011.md).
+// Почему так: браузер разбирает строку по правилам URL, и '//evil.example', '/\evil.example',
+// ' //evil.example' или полный адрес увели бы запрос с телом (пароль, форма) на чужой сайт.
+function checkApiPath(path: string): void {
+  const origin = window.location.origin;
+  let url: URL;
+  try {
+    // Разбираем так же, как это сделает браузер при запросе.
+    url = new URL(path, origin);
+  } catch {
+    throw new ApiPathError('Путь запроса не разобран как адрес.');
+  }
+  const startsLikePath = path.startsWith('/') && !path.startsWith('//') && !path.includes('\\');
+  // Путь после разбора должен совпасть с написанным. Не совпал: в нём были '..', '.',
+  // табуляция, перевод строки или фрагмент, то есть запрос ушёл бы не туда, куда написано.
+  const sameAsWritten = url.pathname + url.search === path;
+  if (
+    !startsLikePath ||
+    url.origin !== origin ||
+    !sameAsWritten ||
+    !isAllowedPathname(url.pathname)
+  ) {
+    throw new ApiPathError('Путь запроса должен вести на наш сервер: /api/... или /health.');
+  }
+}
+
+// Собирает путь с частями из данных: apiPath`/api/sites/${siteId}/links`.
+// Это «шаблон с меткой»: функция получает куски текста и значения между ними отдельно.
+// Каждое значение кодируется, поэтому '/', '?', '#' внутри идентификатора путь не меняют.
+export function apiPath(texts: TemplateStringsArray, ...parts: (string | number)[]): string {
+  let path = texts[0] ?? '';
+  parts.forEach((part, index) => {
+    path += encodePathPart(String(part)) + (texts[index + 1] ?? '');
+  });
+  return path;
+}
+
+function encodePathPart(part: string): string {
+  // encodeURIComponent точки не трогает, а '..' и '.' браузер считает шагом по папкам.
+  // Пустая часть дала бы другой адрес (список вместо одной записи).
+  if (part === '' || part === '.' || part === '..') {
+    throw new ApiPathError('Часть пути из данных пустая или состоит из точек.');
+  }
+  return encodeURIComponent(part);
+}
+
 // Отправляет запрос и возвращает ответ, проверенный схемой.
-// path: адрес на нашем сервере, например '/health'.
+// path: адрес на нашем сервере, например '/health'. Части из данных: через apiPath.
 export async function apiRequest<T>(
   path: string,
   schema: z.ZodType<T>,
@@ -63,7 +124,18 @@ export async function apiRequest<T>(
   return parsed.data;
 }
 
+// Запрос, на который сервер отвечает без тела (204 No Content), например удаление.
+// Отдельная функция, чтобы apiRequest всегда проверял тело схемой и не знал исключений.
+export async function apiRequestWithoutBody(path: string, init: RequestInit = {}): Promise<void> {
+  const response = await send(path, init);
+  if (!response.ok) {
+    throw serverError(response.status, await readJson(response));
+  }
+}
+
 async function send(path: string, init: RequestInit): Promise<Response> {
+  // До try: неверный путь не должен превратиться в «нет связи».
+  checkApiPath(path);
   try {
     // credentials: 'include': браузер отправляет cookie сессии вместе с запросом.
     return await fetch(path, { ...init, credentials: 'include' });

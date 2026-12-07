@@ -1,14 +1,10 @@
 import { fileURLToPath } from 'node:url';
 import { defineConfig, loadEnv } from 'vite';
 import vue from '@vitejs/plugin-vue';
-import { devApiUrl } from './dev-api-url.ts';
+import { devApiUrl, devProxyPaths } from './dev-api-url.ts';
 
 // Корень репозитория: там лежит общий файл .env.
 const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
-
-// Адреса сервера, которые сервер разработки пересылает в apps/api.
-// Новый маршрут сервера, нужный кабинету, добавляется в этот список.
-const apiPaths = ['/health'];
 
 export default defineConfig(({ mode }) => {
   // Читаем из .env только переменные с префиксом CABINET_. В код для браузера они не попадают:
@@ -21,7 +17,7 @@ export default defineConfig(({ mode }) => {
     server: {
       // Почему прокси: браузер ходит на тот же адрес, что и страница кабинета.
       // Так cookie сессии работают без настройки CORS на сервере.
-      proxy: Object.fromEntries(apiPaths.map((path) => [path, target])),
+      proxy: Object.fromEntries(devProxyPaths.map((path) => [path, target])),
     },
   };
 });

@@ -31,27 +31,27 @@ afterEach(() => {
 describe('apiRequest', () => {
   it('возвращает ответ, разобранный схемой', async () => {
     stubFetchResponse('{"pong":true}', 200);
-    await expect(apiRequest('/ping', pingSchema)).resolves.toEqual({ pong: true });
+    await expect(apiRequest('/api/ping', pingSchema)).resolves.toEqual({ pong: true });
   });
 
   it('отправляет cookie: credentials include', async () => {
     const fetchMock = stubFetchResponse('{"pong":true}', 200);
-    await apiRequest('/ping', pingSchema);
+    await apiRequest('/api/ping', pingSchema);
     expect(fetchMock).toHaveBeenCalledWith(
-      '/ping',
+      '/api/ping',
       expect.objectContaining({ credentials: 'include' }),
     );
   });
 
   it('ответ неверного формата: ошибка bad_response', async () => {
     stubFetchResponse('{"pong":"да"}', 200);
-    const error = await catchApiError(apiRequest('/ping', pingSchema));
+    const error = await catchApiError(apiRequest('/api/ping', pingSchema));
     expect(error.reason).toBe('bad_response');
   });
 
   it('ответ не JSON: ошибка bad_response', async () => {
     stubFetchResponse('<html>прокси упал</html>', 200);
-    const error = await catchApiError(apiRequest('/ping', pingSchema));
+    const error = await catchApiError(apiRequest('/api/ping', pingSchema));
     expect(error.reason).toBe('bad_response');
     expect(error.message).not.toContain('прокси');
   });
@@ -63,14 +63,14 @@ describe('apiRequest', () => {
         throw new TypeError('Failed to fetch');
       }),
     );
-    const error = await catchApiError(apiRequest('/ping', pingSchema));
+    const error = await catchApiError(apiRequest('/api/ping', pingSchema));
     expect(error.reason).toBe('network');
     expect(error.message).not.toContain('Failed');
   });
 
   it('тело ошибки сервера: код сохраняется, текст понятный', async () => {
     stubFetchResponse('{"error":"internal_error"}', 500);
-    const error = await catchApiError(apiRequest('/ping', pingSchema));
+    const error = await catchApiError(apiRequest('/api/ping', pingSchema));
     expect(error.reason).toBe('server');
     expect(error.status).toBe(500);
     expect(error.code).toBe('internal_error');
@@ -79,7 +79,7 @@ describe('apiRequest', () => {
 
   it('неизвестный код ошибки: общий текст, код сервера на экран не идёт', async () => {
     stubFetchResponse('{"error":"<b>secret_detail</b>"}', 400);
-    const error = await catchApiError(apiRequest('/ping', pingSchema));
+    const error = await catchApiError(apiRequest('/api/ping', pingSchema));
     expect(error.reason).toBe('server');
     expect(error.message).toBe('Что-то пошло не так. Попробуйте позже.');
     expect(error.message).not.toContain('secret_detail');
@@ -87,7 +87,7 @@ describe('apiRequest', () => {
 
   it('ошибка без тела в формате сервера: общий текст', async () => {
     stubFetchResponse('Bad Gateway', 502);
-    const error = await catchApiError(apiRequest('/ping', pingSchema));
+    const error = await catchApiError(apiRequest('/api/ping', pingSchema));
     expect(error.reason).toBe('server');
     expect(error.status).toBe(502);
     expect(error.code).toBeNull();
@@ -106,7 +106,7 @@ describe('apiRequest: дополнительные случаи (tester)', () =>
       '{"error":"validation_error","message":"server_secret_text","fields":[{"path":"email","message":"field_secret"}]}',
       400,
     );
-    const error = await catchApiError(apiRequest('/ping', pingSchema));
+    const error = await catchApiError(apiRequest('/api/ping', pingSchema));
     expect(error.reason).toBe('server');
     expect(error.status).toBe(400);
     expect(error.code).toBe('validation_error');
@@ -118,33 +118,33 @@ describe('apiRequest: дополнительные случаи (tester)', () =>
 
   it('известный код 404 not_found: наш текст', async () => {
     stubFetchResponse('{"error":"not_found"}', 404);
-    const error = await catchApiError(apiRequest('/ping', pingSchema));
+    const error = await catchApiError(apiRequest('/api/ping', pingSchema));
     expect(error.code).toBe('not_found');
     expect(error.message).toBe('Не найдено.');
   });
 
   it("credentials: 'omit' из вызова переписывается на include, остальные поля сохраняются", async () => {
     const fetchMock = stubFetchResponse('{"pong":true}', 200);
-    await apiRequest('/ping', pingSchema, { method: 'POST', credentials: 'omit' });
+    await apiRequest('/api/ping', pingSchema, { method: 'POST', credentials: 'omit' });
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith(
-      '/ping',
+      '/api/ping',
       expect.objectContaining({ method: 'POST', credentials: 'include' }),
     );
   });
 
   it("credentials: 'same-origin' из вызова тоже переписывается на include", async () => {
     const fetchMock = stubFetchResponse('{"pong":true}', 200);
-    await apiRequest('/ping', pingSchema, { credentials: 'same-origin' });
+    await apiRequest('/api/ping', pingSchema, { credentials: 'same-origin' });
     expect(fetchMock).toHaveBeenCalledWith(
-      '/ping',
+      '/api/ping',
       expect.objectContaining({ credentials: 'include' }),
     );
   });
 
   it('ответ 2xx с пустым телом: bad_response, без падения', async () => {
     stubFetchResponse('', 200);
-    const error = await catchApiError(apiRequest('/ping', pingSchema));
+    const error = await catchApiError(apiRequest('/api/ping', pingSchema));
     expect(error.reason).toBe('bad_response');
     expect(error.message).toBe(badResponseText);
     expect(error.code).toBeNull();
@@ -152,7 +152,7 @@ describe('apiRequest: дополнительные случаи (tester)', () =>
 
   it('ответ 2xx не JSON (обрезанный JSON): bad_response, сырой текст не в сообщении', async () => {
     stubFetchResponse('{"pong":tr', 200);
-    const error = await catchApiError(apiRequest('/ping', pingSchema));
+    const error = await catchApiError(apiRequest('/api/ping', pingSchema));
     expect(error.reason).toBe('bad_response');
     expect(error.message).toBe(badResponseText);
     expect(error.message).not.toContain('pong');
@@ -160,7 +160,7 @@ describe('apiRequest: дополнительные случаи (tester)', () =>
 
   it('ответ 2xx JSON null: bad_response', async () => {
     stubFetchResponse('null', 200);
-    const error = await catchApiError(apiRequest('/ping', pingSchema));
+    const error = await catchApiError(apiRequest('/api/ping', pingSchema));
     expect(error.reason).toBe('bad_response');
   });
 
@@ -168,7 +168,7 @@ describe('apiRequest: дополнительные случаи (tester)', () =>
     'код из прототипа объекта %s: общий текст',
     async (code) => {
       stubFetchResponse(JSON.stringify({ error: code }), 400);
-      const error = await catchApiError(apiRequest('/ping', pingSchema));
+      const error = await catchApiError(apiRequest('/api/ping', pingSchema));
       expect(error.reason).toBe('server');
       expect(typeof error.message).toBe('string');
       expect(error.message).toBe(genericText);
@@ -177,7 +177,7 @@ describe('apiRequest: дополнительные случаи (tester)', () =>
 
   it('сырое тело {"error":"__proto__"} (не через JSON.stringify): общий текст', async () => {
     stubFetchResponse('{"error":"__proto__"}', 400);
-    const error = await catchApiError(apiRequest('/ping', pingSchema));
+    const error = await catchApiError(apiRequest('/api/ping', pingSchema));
     expect(error.message).toBe(genericText);
   });
 
@@ -189,7 +189,7 @@ describe('apiRequest: дополнительные случаи (tester)', () =>
     ['логическое', '{"error":true}'],
   ])('error не строкой (%s): общий текст, code null', async (_kind, body) => {
     stubFetchResponse(body, 500);
-    const error = await catchApiError(apiRequest('/ping', pingSchema));
+    const error = await catchApiError(apiRequest('/api/ping', pingSchema));
     expect(error.reason).toBe('server');
     expect(error.status).toBe(500);
     expect(error.code).toBeNull();
@@ -198,14 +198,14 @@ describe('apiRequest: дополнительные случаи (tester)', () =>
 
   it('тело ошибки целиком массив: общий текст', async () => {
     stubFetchResponse('["internal_error"]', 500);
-    const error = await catchApiError(apiRequest('/ping', pingSchema));
+    const error = await catchApiError(apiRequest('/api/ping', pingSchema));
     expect(error.code).toBeNull();
     expect(error.message).toBe(genericText);
   });
 
   it('пустое тело ошибки: общий текст, code null', async () => {
     stubFetchResponse('', 500);
-    const error = await catchApiError(apiRequest('/ping', pingSchema));
+    const error = await catchApiError(apiRequest('/api/ping', pingSchema));
     expect(error.reason).toBe('server');
     expect(error.status).toBe(500);
     expect(error.code).toBeNull();
@@ -214,7 +214,7 @@ describe('apiRequest: дополнительные случаи (tester)', () =>
 
   it('пустой объект в теле ошибки: общий текст', async () => {
     stubFetchResponse('{}', 503);
-    const error = await catchApiError(apiRequest('/ping', pingSchema));
+    const error = await catchApiError(apiRequest('/api/ping', pingSchema));
     expect(error.code).toBeNull();
     expect(error.message).toBe(genericText);
   });
@@ -222,7 +222,7 @@ describe('apiRequest: дополнительные случаи (tester)', () =>
   it('очень длинный код ошибки (1 МБ): общий текст, длинная строка не в сообщении', async () => {
     const longCode = 'x'.repeat(1024 * 1024);
     stubFetchResponse(JSON.stringify({ error: longCode }), 400);
-    const error = await catchApiError(apiRequest('/ping', pingSchema));
+    const error = await catchApiError(apiRequest('/api/ping', pingSchema));
     expect(error.reason).toBe('server');
     expect(error.message).toBe(genericText);
     expect(error.message.length).toBeLessThan(200);
@@ -230,14 +230,14 @@ describe('apiRequest: дополнительные случаи (tester)', () =>
 
   it('очень длинное тело не JSON (1 МБ): общий текст', async () => {
     stubFetchResponse('<html>' + 'y'.repeat(1024 * 1024) + '</html>', 502);
-    const error = await catchApiError(apiRequest('/ping', pingSchema));
+    const error = await catchApiError(apiRequest('/api/ping', pingSchema));
     expect(error.code).toBeNull();
     expect(error.message).toBe(genericText);
   });
 
   it('очень длинный успешный ответ неверного формата: bad_response', async () => {
     stubFetchResponse(JSON.stringify({ pong: 'z'.repeat(1024 * 1024) }), 200);
-    const error = await catchApiError(apiRequest('/ping', pingSchema));
+    const error = await catchApiError(apiRequest('/api/ping', pingSchema));
     expect(error.reason).toBe('bad_response');
     expect(error.message).toBe(badResponseText);
   });
@@ -249,7 +249,7 @@ describe('apiRequest: дополнительные случаи (tester)', () =>
         throw new DOMException('aborted_secret', 'AbortError');
       }),
     );
-    const error = await catchApiError(apiRequest('/ping', pingSchema));
+    const error = await catchApiError(apiRequest('/api/ping', pingSchema));
     expect(error.reason).toBe('network');
     expect(error.status).toBeNull();
     expect(error.message).not.toContain('aborted_secret');
@@ -257,7 +257,7 @@ describe('apiRequest: дополнительные случаи (tester)', () =>
 
   it('ApiError: имя и instanceof Error', async () => {
     stubFetchResponse('{"error":"internal_error"}', 500);
-    const error = await catchApiError(apiRequest('/ping', pingSchema));
+    const error = await catchApiError(apiRequest('/api/ping', pingSchema));
     expect(error).toBeInstanceOf(Error);
     expect(error.name).toBe('ApiError');
   });

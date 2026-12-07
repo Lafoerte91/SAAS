@@ -9,5 +9,7 @@
     // Типы Vite для браузера (импорт .css и т.п.) вместо типов Node.
     "types": ["vite/client"]
   },
-  "include": ["src", "test", "dev-api-url.ts"]
+  "include": ["src", "test", "dev-api-url.ts"],
+  // Тест правил ESLint выполняется в Node и проверяется через tsconfig.node.json.
+  "exclude": ["test/eslint-rules.test.ts", "test/tester-task-013-eslint.test.ts"]
 }

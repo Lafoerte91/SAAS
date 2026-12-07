@@ -213,13 +213,80 @@ export default defineConfig([
       globals: globals.browser,
     },
     rules: {
-      // ТЗ 11: то же для кода на TypeScript: без вставки разметки через innerHTML.
+      // ТЗ 11 и Н-1 (docs/security/TASK-011.md): данные выводятся только как текст.
+      // Правила ниже закрывают способы вставить разметку или выполнить код из строки.
+      // Известные пределы (статически не ловится, смотрит ревью): имя свойства, собранное
+      // в коде (el['inner' + 'HTML'], el[name]); setAttribute('srcdoc', ...); DOMParser;
+      // адрес javascript: из переменной (:href="url", location.href = url): адреса из данных
+      // проверяются через new URL и протокол http/https; setTimeout(переменная со строкой).
       'no-restricted-properties': [
         'error',
+        // Ловит и el.innerHTML, и el['innerHTML'].
         { property: 'innerHTML', message: 'Выводите данные как текст (ТЗ 11).' },
         { property: 'outerHTML', message: 'Выводите данные как текст (ТЗ 11).' },
+        { property: 'srcdoc', message: 'Выводите данные как текст (ТЗ 11).' },
+        { property: 'insertAdjacentHTML', message: 'Выводите данные как текст (ТЗ 11).' },
+        { property: 'createContextualFragment', message: 'Выводите данные как текст (ТЗ 11).' },
+        { object: 'document', property: 'write', message: 'Выводите данные как текст (ТЗ 11).' },
+        { object: 'document', property: 'writeln', message: 'Выводите данные как текст (ТЗ 11).' },
+      ],
+      // Выполнение кода из строки.
+      'no-eval': 'error',
+      'no-implied-eval': 'error',
+      'no-new-func': 'error',
+      'no-script-url': 'error',
+      'no-restricted-syntax': [
+        'error',
+        {
+          // { innerHTML: t } и { 'innerHTML': t }: такой объект для h() или Object.assign
+          // вставляет разметку так же, как el.innerHTML = t.
+          selector:
+            ':matches(Property[key.name=/^(innerHTML|outerHTML|srcdoc)$/], Property[key.value=/^(innerHTML|outerHTML|srcdoc)$/])',
+          message: 'Выводите данные как текст (ТЗ 11).',
+        },
+        {
+          // import(переменная): какой код загрузится, статически не видно.
+          selector: "ImportExpression:not([source.type='Literal'])",
+          message: 'Динамический import только с путём-строкой.',
+        },
+      ],
+      // Шаблоны .vue. Привязка :innerHTML делает то же, что v-html, но vue/no-v-html её не видит.
+      'vue/no-restricted-v-bind': [
+        'error',
+        { argument: '/^(innerHTML|outerHTML|srcdoc)$/i', message: 'Выводите данные как текст.' },
+      ],
+      'vue/no-v-text-v-html-on-component': 'error',
+      'vue/no-restricted-static-attribute': [
+        'error',
+        { key: 'srcdoc', message: 'Атрибут srcdoc вставляет разметку.' },
+        // Адрес javascript: в ссылке выполняет код. \s*: браузер отбрасывает пробелы в начале.
+        ...['href', 'src', 'action', 'formaction'].map((key) => ({
+          key,
+          value: '/^\\s*javascript:/i',
+          message: 'Адрес javascript: запрещён.',
+        })),
+      ],
+      // То же, что no-restricted-syntax и no-script-url, но для выражений внутри шаблона:
+      // обычные правила ESLint шаблон .vue не проверяют.
+      'vue/no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            ':matches(Property[key.name=/^(innerHTML|outerHTML|srcdoc)$/], Property[key.value=/^(innerHTML|outerHTML|srcdoc)$/])',
+          message: 'Выводите данные как текст (ТЗ 11).',
+        },
+        {
+          selector: 'Literal[value=/^\\s*javascript:/i]',
+          message: 'Адрес javascript: запрещён.',
+        },
       ],
     },
+  },
+  {
+    // В тестах кабинета адреса javascript: это проверяемые строки (их должен отклонить код),
+    // а не ссылки. Остальные правила блока выше в тестах действуют.
+    files: ['apps/cabinet/test/**/*.ts'],
+    rules: { 'no-script-url': 'off' },
   },
   // Последним: отключает правила оформления, которые спорят с Prettier.
   prettier,
