@@ -42,6 +42,7 @@ async function onLogout() {
     <RouterLink to="/" class="service-name" data-test="service-name">{{ serviceName }}</RouterLink>
     <div class="account-switcher" data-test="account-switcher">
       <template v-if="session.me !== null">
+        <RouterLink to="/sites" class="nav-link" data-test="nav-sites">Сайты</RouterLink>
         <select
           v-if="session.me.accounts.length > 1"
           class="account-select"
@@ -93,6 +94,10 @@ async function onLogout() {
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+
+.nav-link {
+  color: inherit;
 }
 
 .account-select {

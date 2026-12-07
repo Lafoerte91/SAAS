@@ -83,8 +83,10 @@ describe('схема продукта, роли и права', () => {
         'memberships',
         'service_admins',
         'sessions',
+        'sites',
         'user_accounts',
         'users',
+        'widget_settings',
       ]);
     });
 
@@ -335,7 +337,10 @@ describe('схема продукта, роли и права', () => {
         const accountColumn = clientTablesKeyedById.includes(index.table) ? 'id' : 'account_id';
         // Первичный ключ из одного id допустим: значение случайное (gen_random_uuid), клиент его не выбирает.
         const isRandomId = columns.length === 1 && columns[0] === 'id';
-        expect(isRandomId || columns.includes(accountColumn), index.name).toBe(true);
+        // Т-7: ключ сайта уникален во всём сервисе по смыслу (по нему скрипт находит сайт),
+        // значение случайное (generateSiteKey, больше 128 бит) и клиентом не выбирается (TASK-021).
+        const isRandomKey = index.table === 'sites' && index.columns === 'site_key';
+        expect(isRandomId || isRandomKey || columns.includes(accountColumn), index.name).toBe(true);
       }
     });
   });
@@ -350,8 +355,13 @@ describe('схема продукта, роли и права', () => {
     }
 
     it('идентификаторы UUID', async () => {
+      // Номер счётчика Метрики (TASK-021) не идентификатор строки, а номер во внешнем сервисе:
+      // хранится строкой цифр, как его вводит клиент.
+      const externalIds = new Set(['sites.metrika_counter_id']);
       const ids = (await columns()).filter(
-        (column) => column.column === 'id' || column.column.endsWith('_id'),
+        (column) =>
+          (column.column === 'id' || column.column.endsWith('_id')) &&
+          !externalIds.has(`${column.table}.${column.column}`),
       );
 
       expect(ids.length).toBeGreaterThan(5);
@@ -498,6 +508,10 @@ describe('схема продукта, роли и права', () => {
         users: ['SELECT', 'INSERT'],
         sessions: ['SELECT', 'INSERT', 'DELETE'],
         email_tokens: ['SELECT', 'INSERT', 'DELETE'],
+        // TASK-021. UPDATE по колонкам: см. тесты ниже. Настройки удаляются только каскадом
+        // вместе с сайтом, поэтому DELETE на widget_settings не выдан.
+        sites: ['SELECT', 'INSERT', 'DELETE'],
+        widget_settings: ['SELECT', 'INSERT'],
       });
     });
 
@@ -534,6 +548,15 @@ describe('схема продукта, роли и права', () => {
 
     it('saas_app: UPDATE на email_tokens только used_at', async () => {
       expect(await updatableColumns('email_tokens')).toEqual(['used_at']);
+    });
+
+    // TASK-021: ключ сайта, аккаунт и номер сайта не меняются никогда.
+    it('saas_app: UPDATE на sites только domain и metrika_counter_id', async () => {
+      expect(await updatableColumns('sites')).toEqual(['domain', 'metrika_counter_id']);
+    });
+
+    it('saas_app: UPDATE на widget_settings только settings и updated_at', async () => {
+      expect(await updatableColumns('widget_settings')).toEqual(['settings', 'updated_at']);
     });
 
     it('saas_app: UPDATE по колонкам на остальных таблицах без политики не выдан', async () => {

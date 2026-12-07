@@ -1,6 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { HttpError } from './http-error.ts';
 import { registerAuthRoutes, type AuthSettings } from './modules/auth/routes.ts';
+import { registerSitesRoutes } from './modules/sites/routes.ts';
+import { registerWidgetRoutes } from './modules/widget/routes.ts';
 
 // Маршруты для кабинета под общим префиксом /api (ТЗ 4.1). /health остаётся без префикса.
 // Здесь же защита, общая для всех маршрутов /api:
@@ -44,6 +46,8 @@ export function registerApi(app: FastifyInstance, settings: ApiSettings): void {
         return payload;
       });
       registerAuthRoutes(api, settings);
+      registerSitesRoutes(api, settings);
+      registerWidgetRoutes(api);
     },
     { prefix: '/api' },
   );

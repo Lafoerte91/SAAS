@@ -15,6 +15,20 @@
       "when": 1796369367659,
       "tag": "0001_grants_and_force",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796633882827,
+      "tag": "0002_sites",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796633894366,
+      "tag": "0003_sites_grants",
+      "breakpoints": true
     }
   ]
 }

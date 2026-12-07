@@ -9,8 +9,10 @@ import {
   memberships,
   serviceAdmins,
   sessions,
+  sites,
   userAccounts,
   users,
+  widgetSettings,
   withAccount,
   withoutAccount,
 } from '../src/db/index.ts';
@@ -80,6 +82,14 @@ describe('tester: TASK-014', () => {
       { userId: userA, accountId: accountA },
       { userId: userB, accountId: accountB },
     ]);
+    // TASK-021: строки в новых таблицах под RLS, чтобы опыт «withoutAccount видит 0» их касался.
+    const siteId = 'c0c0c0c0-c0c0-4c0c-8c0c-c0c0c0c0c0c0';
+    await db
+      .insert(sites)
+      .values({ id: siteId, accountId: accountA, domain: 'a.ru', siteKey: 'A'.repeat(24) });
+    await db
+      .insert(widgetSettings)
+      .values({ siteId, accountId: accountA, settings: { style: 'strict' } });
   });
 
   afterAll(async () => {

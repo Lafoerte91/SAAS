@@ -7,7 +7,10 @@ import NotFoundPage from './pages/NotFoundPage.vue';
 import RegisterPage from './pages/RegisterPage.vue';
 import ResetPasswordPage from './pages/ResetPasswordPage.vue';
 import VerifyEmailPage from './pages/VerifyEmailPage.vue';
-import { loadMe } from './session.ts';
+import SitePage from './pages/SitePage.vue';
+import SitesPage from './pages/SitesPage.vue';
+import { onUnauthorized } from './api/client.ts';
+import { forgetSession, loadMe } from './session.ts';
 
 declare module 'vue-router' {
   interface RouteMeta {
@@ -26,6 +29,14 @@ export type RouterOptions = {
 // (apps/api/src/modules/auth/letters.ts): менять их только вместе.
 const routes: RouteRecordRaw[] = [
   { path: '/', name: 'cabinet', component: CabinetPage, meta: { requiresAuth: true } },
+  { path: '/sites', name: 'sites', component: SitesPage, meta: { requiresAuth: true } },
+  {
+    path: '/sites/:siteId',
+    name: 'site',
+    component: SitePage,
+    meta: { requiresAuth: true },
+    props: true,
+  },
   { path: '/login', name: 'login', component: LoginPage },
   { path: '/register', name: 'register', component: RegisterPage },
   { path: '/check-email', name: 'check-email', component: CheckEmailPage },
@@ -70,6 +81,17 @@ export function createAppRouter(history: RouterHistory, options: RouterOptions =
       return true;
     }
     return { name: 'login', query: { next: to.fullPath } };
+  });
+
+  // Сервер ответил 401 unauthorized на запрос закрытой страницы (сессия истекла или удалена):
+  // забыть, кто вошёл, и перейти на вход, вернуться потом на эту же страницу (next).
+  // На открытых страницах (вход, регистрация) уходить некуда: ошибку покажет сама страница.
+  onUnauthorized(() => {
+    forgetSession();
+    const current = router.currentRoute.value;
+    if (current.meta.requiresAuth === true) {
+      void router.push({ name: 'login', query: { next: current.fullPath } });
+    }
   });
 
   return router;

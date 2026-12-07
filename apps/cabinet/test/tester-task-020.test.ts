@@ -395,8 +395,21 @@ describe('переключение аккаунта сбрасывает дан�
     expect(element.options[element.selectedIndex]?.textContent?.trim()).toBe('Аккаунт 2');
   });
 
+  // TASK-021: ответ 401 при переключении теперь ведёт на вход (общая обработка 401,
+  // тест в sites-pages.test.ts и ниже), поэтому случай 401 вынесен в отдельный тест.
+  it('сбой переключения (401, сессия истекла): переход на вход, сессия в памяти сброшена', async () => {
+    serverWithSwitch({ healthAfterSwitch: serverError, switchReply: unauthorized });
+    const { wrapper, router } = await openApp('/');
+
+    await wrapper.find('[data-test="account-select"]').setValue(ACCOUNT_B);
+    await flushPromises();
+
+    expect(router.currentRoute.value.name).toBe('login');
+    expect(router.currentRoute.value.query['next']).toBe('/');
+    expect(wrapper.find('[data-test="account-select"]').exists()).toBe(false);
+  });
+
   it.each([
-    ['401 (сессия истекла)', unauthorized, 'Войдите в кабинет.'],
     [
       '429',
       { status: 429, body: { error: 'too_many_requests' } },

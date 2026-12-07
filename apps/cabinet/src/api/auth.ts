@@ -60,7 +60,7 @@ export function resetPassword(body: ResetPasswordRequest) {
 }
 
 export function fetchMe(): Promise<MeResponse> {
-  return apiRequest('/api/me', meResponseSchema);
+  return apiRequest('/api/me', meResponseSchema, {}, { ignoreUnauthorized: true });
 }
 
 export function switchAccount(accountId: string): Promise<MeResponse> {

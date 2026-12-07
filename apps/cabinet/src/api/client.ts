@@ -27,6 +27,9 @@ const messagesByCode: Record<string, string> = {
   forbidden: 'Нет доступа.',
   forbidden_origin: 'Сервер отклонил запрос. Обновите страницу и попробуйте ещё раз.',
   too_many_requests: 'Слишком много попыток. Подождите немного и попробуйте снова.',
+  // Коды маршрутов сайтов (TASK-021, apps/api/src/modules/sites/routes.ts).
+  domain_taken: 'Сайт с таким доменом уже есть в аккаунте.',
+  site_limit_reached: 'В аккаунте уже 50 сайтов: это предел. Удалите ненужный сайт.',
 };
 
 // Код ошибки неизвестен или тела нет (например, ответ прокси): текст по коду ответа HTTP.
@@ -119,18 +122,34 @@ function encodePathPart(part: string): string {
   return encodeURIComponent(part);
 }
 
+// Что делать, когда сервер ответил 401 unauthorized (сессии нет или она истекла).
+// Задаёт маршрутизатор (router.ts): сбросить сессию в памяти и перейти на вход.
+// Почему через функцию, а не импорт маршрутизатора: клиент не зависит от страниц и маршрутов.
+let unauthorizedHandler: (() => void) | undefined;
+
+export function onUnauthorized(handler: (() => void) | undefined): void {
+  unauthorizedHandler = handler;
+}
+
+export type RequestOptions = {
+  // true: ответ 401 не вызывает общую обработку. Для GET /api/me: его ответ 401 разбирает
+  // сам маршрутизатор при переходе на закрытую страницу.
+  ignoreUnauthorized?: boolean;
+};
+
 // Отправляет запрос и возвращает ответ, проверенный схемой.
 // path: адрес на нашем сервере, например '/health'. Части из данных: через apiPath.
 export async function apiRequest<T>(
   path: string,
   schema: z.ZodType<T>,
   init: RequestInit = {},
+  options: RequestOptions = {},
 ): Promise<T> {
   const response = await send(path, init);
   const body = await readJson(response);
 
   if (!response.ok) {
-    throw serverError(response.status, body);
+    throw failure(response.status, body, options);
   }
 
   const parsed = schema.safeParse(body);
@@ -145,8 +164,19 @@ export async function apiRequest<T>(
 export async function apiRequestWithoutBody(path: string, init: RequestInit = {}): Promise<void> {
   const response = await send(path, init);
   if (!response.ok) {
-    throw serverError(response.status, await readJson(response));
+    throw failure(response.status, await readJson(response), {});
   }
+}
+
+// Ошибка ответа сервера. Код unauthorized (сессии нет): ещё и общая обработка 401.
+// Только этот код, а не любой 401: неверный пароль при входе тоже 401 (invalid_credentials),
+// но с него уводить со страницы входа нельзя.
+function failure(status: number, body: unknown, options: RequestOptions): ApiError {
+  const error = serverError(status, body);
+  if (status === 401 && error.code === 'unauthorized' && options.ignoreUnauthorized !== true) {
+    unauthorizedHandler?.();
+  }
+  return error;
 }
 
 async function send(path: string, init: RequestInit): Promise<Response> {

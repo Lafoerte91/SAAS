@@ -4,13 +4,16 @@ import {
   boolean,
   check,
   foreignKey,
+  jsonb,
   pgPolicy,
   pgRole,
   pgTable,
+  type AnyPgColumn,
   primaryKey,
   text,
   time,
   timestamp,
+  unique,
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
@@ -63,6 +66,72 @@ export const accounts = pgTable(
       using: sql`${table.id} = ${currentAccountId}`,
       withCheck: sql`${table.id} = ${currentAccountId}`,
     }),
+  ],
+);
+
+// Политика «строки только текущего аккаунта» для таблицы с колонкой account_id.
+const accountIsolation = (name: string, accountId: AnyPgColumn) =>
+  pgPolicy(name, {
+    as: 'permissive',
+    for: 'all',
+    to: appRole,
+    using: sql`${accountId} = ${currentAccountId}`,
+    withCheck: sql`${accountId} = ${currentAccountId}`,
+  });
+
+// Сайт клиента (ТЗ 6.2, TASK-021).
+export const sites = pgTable(
+  'sites',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    accountId: uuid('account_id').notNull(),
+    // Имя хоста в нижнем регистре и punycode (схема siteDomainSchema в packages/shared).
+    domain: text('domain').notNull(),
+    // Ключ сайта для кода вставки. Уникален во всём сервисе: по нему скрипт находит сайт.
+    // Случайный, 24 символа A-Z a-z 0-9 (больше 128 бит), клиент его не выбирает (Т-7).
+    siteKey: text('site_key').notNull(),
+    metrikaCounterId: text('metrika_counter_id'),
+    // Последний сигнал скрипта с сайта (пишет TASK-022).
+    lastSeenAt: timestamptz('last_seen_at'),
+    createdAt: timestamptz('created_at').notNull().defaultNow(),
+  },
+  (table) => [
+    foreignKey({
+      name: 'sites_account_id_fk',
+      columns: [table.accountId],
+      foreignColumns: [accounts.id],
+    }).onDelete('cascade'),
+    unique('sites_site_key_unique').on(table.siteKey),
+    unique('sites_account_domain_unique').on(table.accountId, table.domain),
+    // Цель для ссылки (account_id, site_id) из таблиц сайта: так ссылка проверяет и аккаунт (Т-6).
+    unique('sites_account_id_id_unique').on(table.accountId, table.id),
+    check('sites_site_key_check', sql`${table.siteKey} ~ '^[A-Za-z0-9]{24}$'`),
+    accountIsolation('sites_account_isolation', table.accountId),
+  ],
+);
+
+// Настройки виджета сайта (ТЗ 7.1–7.3, TASK-021). Одна строка на сайт.
+// Сами настройки одним столбцом jsonb: форму задаёт и проверяет общая схема Zod
+// widgetSettingsSchema (packages/shared) при записи и при чтении.
+export const widgetSettings = pgTable(
+  'widget_settings',
+  {
+    siteId: uuid('site_id').notNull(),
+    accountId: uuid('account_id').notNull(),
+    settings: jsonb('settings').notNull(),
+    updatedAt: timestamptz('updated_at').notNull().defaultNow(),
+  },
+  (table) => [
+    // Ключ (account_id, site_id): номер сайта уникален сам по себе, account_id в ключе
+    // нужен по правилу Т-7. Одна строка на сайт всё равно: сайт принадлежит одному аккаунту.
+    primaryKey({ name: 'widget_settings_pk', columns: [table.accountId, table.siteId] }),
+    foreignKey({
+      name: 'widget_settings_site_fk',
+      columns: [table.accountId, table.siteId],
+      foreignColumns: [sites.accountId, sites.id],
+    }).onDelete('cascade'),
+    check('widget_settings_settings_check', sql`jsonb_typeof(${table.settings}) = 'object'`),
+    accountIsolation('widget_settings_account_isolation', table.accountId),
   ],
 );
 
