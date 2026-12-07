@@ -4,6 +4,7 @@ import { eq, sql } from 'drizzle-orm';
 import { buildApp } from '../src/app.ts';
 import { emailTokens, memberships, sessions, userAccounts, users } from '../src/db/index.ts';
 import { MemoryMailer } from '../src/modules/auth/mailer.ts';
+import { RateLimiter, rateLimitKeyOfIp } from '../src/modules/auth/rate-limiter.ts';
 import { hashSecretToken } from '../src/modules/auth/secret-token.ts';
 import { withMember } from '../src/modules/auth/with-member.ts';
 import { captureLogs, type LogCapture } from './helpers/log-capture.ts';
@@ -834,6 +835,232 @@ describe('tester: ограничение частоты', () => {
 
     expect(blocked.statusCode).toBe(429);
     expect(fresh.statusCode).toBe(200);
+  });
+});
+
+// tester, круг 2: ограничение частоты после исправления Н-1, Н-2, Л-1 (docs/security/TASK-019.md).
+function manualClock() {
+  let time = 1_000_000;
+  return {
+    now: () => time,
+    advance: (ms: number) => {
+      time += ms;
+    },
+  };
+}
+
+describe('tester: счётчик частоты, круг 2', () => {
+  it('maxKeys 2: ключ с истёкшим окном, записанный снова, не вытесняется следующим ключом', () => {
+    const time = manualClock();
+    const limiter = new RateLimiter({ limit: 1, windowMs: 1000, maxKeys: 2 }, time.now);
+    limiter.record('a');
+    time.advance(10);
+    limiter.record('b');
+    time.advance(990); // окно a истекло, окно b ещё идёт
+    limiter.record('a'); // новое окно a
+
+    time.advance(1);
+    limiter.record('c');
+
+    expect(limiter.size()).toBe(2);
+    expect(limiter.isLimited('a')).toBe(true);
+    expect(limiter.isLimited('b')).toBe(false);
+    expect(limiter.isLimited('c')).toBe(true);
+  });
+
+  it('maxKeys 2: новое окно a длится полный срок от повторной записи', () => {
+    const time = manualClock();
+    const limiter = new RateLimiter({ limit: 1, windowMs: 1000, maxKeys: 2 }, time.now);
+    limiter.record('a');
+    time.advance(1000);
+    limiter.record('a');
+
+    time.advance(999);
+    expect(limiter.isLimited('a')).toBe(true);
+    time.advance(1);
+    expect(limiter.isLimited('a')).toBe(false);
+  });
+
+  it('forgive не уводит счётчик в минус: лишние прощения не дают лишних попыток', () => {
+    const limiter = new RateLimiter({ limit: 2, windowMs: 1000 });
+    limiter.record('k');
+    for (let index = 0; index < 5; index += 1) {
+      limiter.forgive('k');
+    }
+
+    expect(limiter.take('k')).toBe(true);
+    expect(limiter.take('k')).toBe(true);
+    expect(limiter.take('k')).toBe(false);
+  });
+
+  it('forgive по истёкшему окну ничего не делает, новое окно считается с нуля', () => {
+    const time = manualClock();
+    const limiter = new RateLimiter({ limit: 1, windowMs: 1000 }, time.now);
+    limiter.record('k');
+    time.advance(1000);
+
+    limiter.forgive('k');
+
+    expect(limiter.take('k')).toBe(true);
+    expect(limiter.take('k')).toBe(false);
+  });
+
+  it.each([
+    '',
+    'abc',
+    ':::',
+    '::ffff:',
+    '::ffff:999.1.1.1',
+    '1.2.3',
+    '1.2.3.4.5',
+    '1.2.3.4%eth0',
+    '2001:db8::zz',
+    'gggg::1',
+    '2001:db8:1:2:3:4:5:6:7',
+    '%',
+    '%eth0',
+    'x'.repeat(1000),
+  ])('мусор вместо IP %j: без исключения, ключ — сама строка', (ip) => {
+    expect(rateLimitKeyOfIp(ip)).toBe(ip);
+  });
+
+  it('разный мусор и разные подсети /64 дают разные ключи', () => {
+    const inputs = [
+      '',
+      'abc',
+      ':::',
+      '::ffff:999.1.1.1',
+      '2001:db8::zz',
+      'gggg::1',
+      '1.2.3.4',
+      '1.2.3.5',
+      '2001:db8:1:2::1',
+      '2001:db8:1:3::1',
+      '2001:db8:2:2::1',
+      '2001:db9:1:2::1',
+      'fe80::1',
+    ];
+    const keys = new Set(inputs.map(rateLimitKeyOfIp));
+
+    expect(keys.size).toBe(inputs.length);
+  });
+});
+
+describe('tester: ограничение частоты, круг 2', () => {
+  it('пачка одновременных писем на одну почту с разных IP: принято не больше 5, писем не больше 5', async () => {
+    const test = newApp();
+    const email = newEmail();
+    await register(test.app, email);
+    const sentBefore = test.mailer.sent.length;
+    const requests = [
+      { url: '/api/auth/register', payload: { email, password: PASSWORD } },
+      { url: '/api/auth/resend-verification', payload: { email: email.toUpperCase() } },
+      { url: '/api/auth/request-password-reset', payload: { email: ` ${email} ` } },
+    ];
+
+    const responses = await Promise.all(
+      Array.from({ length: 24 }, (_, index) => {
+        const { url, payload } = requests[index % 3] ?? requests[0]!;
+        return post(test.app, url, payload, { ip: `10.20.0.${index + 1}` });
+      }),
+    );
+    const codes = responses.map((response) => response.statusCode);
+
+    // Первая регистрация уже заняла одно место из 5.
+    expect(codes.filter((code) => code === 200).length).toBeLessThanOrEqual(4);
+    expect(codes.every((code) => code === 200 || code === 429)).toBe(true);
+    expect(test.mailer.sent.length - sentBefore).toBeLessThanOrEqual(4);
+  });
+
+  it('пачка одновременных писем с одного IP на разные почты: принято не больше 20', async () => {
+    const test = newApp();
+    const urls = [
+      '/api/auth/register',
+      '/api/auth/resend-verification',
+      '/api/auth/request-password-reset',
+    ];
+
+    const responses = await Promise.all(
+      Array.from({ length: 36 }, (_, index) => {
+        const url = urls[index % 3] ?? '';
+        const email = newEmail();
+        const payload = url === '/api/auth/register' ? { email, password: PASSWORD } : { email };
+        return post(test.app, url, payload, { ip: '10.21.0.1' });
+      }),
+    );
+    const codes = responses.map((response) => response.statusCode);
+
+    expect(codes.filter((code) => code === 200).length).toBe(20);
+    expect(codes.filter((code) => code === 429).length).toBe(16);
+    expect(test.mailer.sent.length).toBeLessThanOrEqual(20);
+  });
+
+  it('пачка одновременных писем с одной подсети IPv6 /64 на разные почты: принято не больше 20', async () => {
+    const test = newApp();
+
+    const responses = await Promise.all(
+      Array.from({ length: 30 }, (_, index) =>
+        post(
+          test.app,
+          '/api/auth/request-password-reset',
+          { email: newEmail() },
+          { ip: `2001:db8:21:1::${(index + 1).toString(16)}` },
+        ),
+      ),
+    );
+    const codes = responses.map((response) => response.statusCode);
+
+    expect(codes.filter((code) => code === 200).length).toBe(20);
+  });
+
+  it('неподтверждённая почта с верным паролем не расходует предел по почте', async () => {
+    const test = newApp();
+    const email = newEmail();
+    await register(test.app, email);
+
+    const correct: number[] = [];
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const response = await post(
+        test.app,
+        '/api/auth/login',
+        { email, password: PASSWORD },
+        { ip: `10.22.0.${attempt + 1}` },
+      );
+      correct.push(response.statusCode);
+    }
+    const wrong: number[] = [];
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const response = await post(
+        test.app,
+        '/api/auth/login',
+        { email, password: 'неверный-пароль' },
+        { ip: `10.22.1.${attempt + 1}` },
+      );
+      wrong.push(response.statusCode);
+    }
+
+    expect(correct).toEqual(Array.from({ length: 8 }, () => 403));
+    // Предел почты цел: все 5 неудач доступны, шестая 429.
+    expect(wrong).toEqual([401, 401, 401, 401, 401, 429]);
+  });
+
+  it('неподтверждённая почта с верным паролем не расходует предел по IP', async () => {
+    const test = newApp();
+    const email = newEmail();
+    await register(test.app, email);
+
+    const codes: number[] = [];
+    for (let attempt = 0; attempt < 22; attempt += 1) {
+      const response = await post(
+        test.app,
+        '/api/auth/login',
+        { email, password: PASSWORD },
+        { ip: '10.23.0.1' },
+      );
+      codes.push(response.statusCode);
+    }
+
+    expect(codes).toEqual(Array.from({ length: 22 }, () => 403));
   });
 });
 
