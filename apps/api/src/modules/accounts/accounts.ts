@@ -6,7 +6,9 @@ import {
   userAccounts,
   withAccount,
   withoutAccount,
+  type Transaction,
 } from '../../db/index.ts';
+import { checkedId } from '../../ids.ts';
 
 // Аккаунты: создание при регистрации и список аккаунтов пользователя при входе (TASK-014).
 // Оба действия идут обычным путём приложения, без обхода RLS: без SECURITY DEFINER,
@@ -42,21 +44,54 @@ export async function createAccountWithOwner(input: {
 // Шаг 2: название и роль каждого читаются через withAccount(номер), то есть под политикой.
 // Если указатель и членство разошлись, аккаунт в список не попадает: членство не найдётся.
 export async function listAccountsOfUser(userId: string): Promise<AccountOfUser[]> {
+  const ownerId = checkedId(userId);
   const pointers = await withoutAccount((tx) =>
     tx
       .select({ accountId: userAccounts.accountId })
       .from(userAccounts)
-      .where(eq(userAccounts.userId, userId)),
+      .where(eq(userAccounts.userId, ownerId)),
   );
 
   const result: AccountOfUser[] = [];
   for (const { accountId } of pointers) {
-    const account = await readAccountOfUser(accountId, userId);
+    const account = await readAccountOfUser(accountId, ownerId);
     if (account !== undefined) {
       result.push(account);
     }
   }
   return result;
+}
+
+// Название аккаунта, который создаётся при регистрации. Поля для названия в форме нет,
+// человек переименует аккаунт позже.
+const DEFAULT_ACCOUNT_NAME = 'Мой аккаунт';
+
+// Аккаунты пользователя; если их нет, создаёт ему аккаунт, где он владелец.
+// Зачем (требование 17 docs/security/TASK-014.md): пользователь и аккаунт создаются при
+// регистрации двумя транзакциями друг за другом, вложить одну в другую нельзя.
+// Если между ними был сбой, аккаунт досоздаётся здесь при входе.
+// Известный предел: два одновременных первых входа одного пользователя создадут два аккаунта.
+export async function ensureAccountOfUser(userId: string): Promise<AccountOfUser[]> {
+  const existing = await listAccountsOfUser(userId);
+  if (existing.length > 0) {
+    return existing;
+  }
+  await createAccountWithOwner({ ownerUserId: checkedId(userId), name: DEFAULT_ACCOUNT_NAME });
+  return listAccountsOfUser(userId);
+}
+
+// Роль пользователя в аккаунте текущей транзакции или undefined, если он там не состоит.
+// tx: работа withAccount(номер аккаунта); политика RLS уже оставила строки только этого
+// аккаунта, поэтому достаточно условия по пользователю.
+export async function readRoleInAccount(
+  tx: Transaction,
+  userId: string,
+): Promise<AccountOfUser['role'] | undefined> {
+  const [row] = await tx
+    .select({ role: memberships.role })
+    .from(memberships)
+    .where(eq(memberships.userId, checkedId(userId)));
+  return row?.role;
 }
 
 async function readAccountOfUser(

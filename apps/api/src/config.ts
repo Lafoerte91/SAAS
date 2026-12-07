@@ -133,6 +133,48 @@ const databaseUrlSchema = z
     }),
   );
 
+// Адрес кабинета: только схема http/https, узел и порт (то, что браузер шлёт в заголовке Origin).
+// Без пути, логина, параметров. null: адрес не годится.
+function parseOrigin(value: string): string | null {
+  if (!URL.canParse(value)) {
+    return null;
+  }
+  const url = new URL(value);
+  const isHttp = url.protocol === 'https:' || url.protocol === 'http:';
+  const onlyOrigin =
+    url.username === '' &&
+    url.password === '' &&
+    url.pathname === '/' &&
+    url.search === '' &&
+    url.hash === '' &&
+    !value.includes('?') &&
+    !value.includes('#');
+  return isHttp && onlyOrigin ? url.origin : null;
+}
+
+// В текст ошибки значение не подставляется: в переменную по ошибке может попасть секрет.
+const originError =
+  'ожидается адрес вида https://узел или https://узел:порт, без пути и параметров';
+const originSchema = z
+  .string()
+  .trim()
+  .transform(parseOrigin)
+  .pipe(z.string({ error: originError }));
+
+// CABINET_ORIGINS: адреса через запятую. Не задано: undefined, тогда берётся CABINET_URL.
+const originListSchema = z
+  .string()
+  .optional()
+  .transform((value) =>
+    value === undefined
+      ? undefined
+      : value
+          .split(',')
+          .map((item) => item.trim())
+          .filter((item) => item !== ''),
+  )
+  .pipe(z.array(originSchema).optional());
+
 // Схема переменных окружения сервера.
 // Переменные всегда приходят строками, поэтому PORT превращаем в число через coerce.
 const envSchema = z.object({
@@ -141,7 +183,20 @@ const envSchema = z.object({
   LOG_LEVEL: z.enum(logLevels).default('info'),
   TRUST_PROXY: trustProxySchema,
   DATABASE_URL: databaseUrlSchema,
+  CABINET_URL: originSchema.optional(),
+  CABINET_ORIGINS: originListSchema,
+  // Название сервиса в письмах. Пока владелец не выбрал название (ТЗ 14.1), общее слово.
+  SERVICE_NAME: z.string().trim().min(1).max(100).default('Сервис'),
 });
+
+// Настройки кабинета для входа (TASK-019).
+export type CabinetSettings = {
+  // Адрес кабинета для ссылок в письмах, без / на конце.
+  url: string;
+  // Точный список значений заголовка Origin, с которых принимаются изменяющие запросы (ТЗ 11).
+  origins: string[];
+  serviceName: string;
+};
 
 export type Config = {
   host: string;
@@ -151,6 +206,8 @@ export type Config = {
   trustProxy: string[];
   // Нет поля: DATABASE_URL не задан, сервер работает без базы.
   database?: DatabaseSettings;
+  // Нет поля: CABINET_URL не задан, маршруты кабинета (/api) не подключаются.
+  cabinet?: CabinetSettings;
 };
 
 // Отдельный класс ошибки: по нему server.ts отличает неверные настройки от прочих сбоев.
@@ -186,6 +243,14 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   };
   if (result.data.DATABASE_URL !== undefined) {
     config.database = result.data.DATABASE_URL;
+  }
+  const cabinetUrl = result.data.CABINET_URL;
+  if (cabinetUrl !== undefined) {
+    config.cabinet = {
+      url: cabinetUrl,
+      origins: result.data.CABINET_ORIGINS ?? [cabinetUrl],
+      serviceName: result.data.SERVICE_NAME,
+    };
   }
   return config;
 }

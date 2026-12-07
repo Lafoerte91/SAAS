@@ -1,19 +1,40 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { DrizzleQueryError, sql, type ExtractTablesWithRelations, type SQL } from 'drizzle-orm';
-import type { PgQueryResultHKT, PgTransaction } from 'drizzle-orm/pg-core';
+import {
+  DrizzleQueryError,
+  sql,
+  type ExtractTablesWithRelations,
+  type SQL,
+  type SQLWrapper,
+} from 'drizzle-orm';
+import type { PgQueryResultHKT, PgQueryResultKind, PgTransaction } from 'drizzle-orm/pg-core';
+import type { PgRaw } from 'drizzle-orm/pg-core/query-builders/raw';
 import { z } from 'zod';
 
 // Единственный путь к данным (TASK-014, требования Т-3 и Т-4 из docs/security/TASK-012.md).
 // Модули получают транзакцию только через withAccount или withoutAccount, сам пул соединений
 // и драйвер им не видны (правило ESLint в eslint.config.js).
 
-// Транзакция, которую получает работа. Общий тип Drizzle для PostgreSQL: работе всё равно,
+// Транзакция Drizzle целиком. Общий тип для PostgreSQL: работе всё равно,
 // какой драйвер под ним (pg на сервере, PGlite в тестах).
-export type Transaction = PgTransaction<
+type DrizzleTransaction = PgTransaction<
   PgQueryResultHKT,
   Record<string, never>,
   ExtractTablesWithRelations<Record<string, never>>
 >;
+
+// Транзакция, которую получает работа: та же транзакция Drizzle, но уже (Н-7г, TASK-016).
+// - execute принимает только sql`...`. Почему: Drizzle принимает и строку и выполняет её
+//   как есть (это sql.raw), а ESLint видит строку только прямо в скобках, но не String(x),
+//   x.join(' ') или tx['execute'](x). Тип ловит все такие случаи.
+// - поля _ нет: через него видна session мимо охраны (ESLint его тоже запрещает).
+// - transaction (точка сохранения) отдаёт работе такой же суженный тип, а не полный.
+// Настоящий объект транзакции Drizzle подходит под этот тип без приведения (проверяет tsc).
+export type Transaction = Omit<DrizzleTransaction, 'execute' | '_' | 'transaction'> & {
+  execute<TRow extends Record<string, unknown> = Record<string, unknown>>(
+    query: SQLWrapper,
+  ): PgRaw<PgQueryResultKind<PgQueryResultHKT, TRow>>;
+  transaction<T>(work: (tx: Transaction) => Promise<T>): Promise<T>;
+};
 
 // Открыть транзакцию и выполнить в ней работу. Подставляется при подключении:
 // на сервере connectServerDatabase (connection.ts), в тестах помощник базы.
@@ -45,6 +66,17 @@ export class TransactionClosedError extends Error {
     super(
       'транзакция уже закончилась: объект tx нельзя использовать вне работы withAccount / withoutAccount',
     );
+  }
+}
+
+// Обращение к внутренностям tx в обход его методов (Н-6, docs/security/TASK-014.md,
+// повторная проверка): Object.getOwnPropertyDescriptor, defineProperty, запись и удаление
+// полей, поле client у session. Через них был виден сырой клиент базы, которому
+// всё равно, закончилась транзакция или нет. Работе такие обращения не нужны.
+export class TransactionInternalsError extends Error {
+  override name = 'TransactionInternalsError';
+  constructor() {
+    super('внутренние поля tx недоступны: работайте с базой только через методы tx');
   }
 }
 
@@ -179,25 +211,141 @@ const insideWork = new AsyncLocalStorage<true>();
 // - withAccount из отложенного вызова (setTimeout и т. п.), запущенного внутри работы,
 //   бросает NestedTransactionError даже после конца работы: AsyncLocalStorage передаёт
 //   отметку insideWork в такой вызов.
+// - Намеренные обходы правил ESLint (Т-1, З-1), которые статически не ловятся
+//   (TASK-016, раздел 5 повторной проверки TASK-014). Защита от них: ревью и права роли.
+//   * Reflect.get(tx, 'prepare'), Reflect.get(tx, '_'), Reflect.get(sql, 'raw'): идут через
+//     ловушку get, поэтому после конца работы бросают ошибку, но до конца работы отдают
+//     prepare и _ (Reflect.get(sql, 'raw') обёрткой не закрыт вовсе: sql не обёрнут).
+//     Поле _ обёрткой не закрыто, поэтому Reflect.get(tx, '_').session.client отдаёт
+//     сырой клиент базы: session внутри _ сырая, запрет client (closableSession) её не касается;
+//   * session.prepareQuery(...).client: подготовленный запрос хранит клиент базы у себя,
+//     а не берёт его через session, поэтому запрет client у обёрнутой session его не закрывает,
+//     и после конца работы такой запрос охрана не останавливает;
+//   * Object.entries(tx), Object.keys(tx), { ...tx }: раньше отдавали все поля, в том числе
+//     сырую session. Теперь бросают TransactionInternalsError: они читают описания полей,
+//     а ловушка getOwnPropertyDescriptor закрыта (Н-6). Если ловушку убрать, обход вернётся;
+//   * обращение по имени из переменной: obj[name], где name = 'raw' или 'prepare';
+//   * шаблонная строка или склейка в скобках: q[`prepare`], s['r' + 'aw'];
+//   * StringChunk через sql`...`.queryChunks[0].constructor;
+//   * приведение типа к внутренним полям: (tx as unknown as {...}).session. Поле client
+//     у session, её метод transaction и отражение (getOwnPropertyDescriptor, setPrototypeOf
+//     и т. п.) закрыты ловушками ниже (Н-6; Н-1, Н-2 TASK-018), остальные поля session
+//     доступны до конца работы;
+//   * приведение одним as к полному типу Drizzle: tx as PgTransaction<...> возвращает
+//     execute со строкой и поле _ без as unknown (Н-4, TASK-018). Импорт PgTransaction,
+//     PgDatabase, PgSession из drizzle-orm/pg-core модулям запрещён в eslint.config.js,
+//     но тот же тип можно описать руками или получить из файла вне src/modules;
+//   * (построитель as ...)._prepare(): внутренний метод построителя, тот же подготовленный
+//     запрос, что и .prepare(), живёт после конца работы (Н-2). Имя _prepare запрещено
+//     правилом ESLint (sqlFromStringsSelectors), обходы правила те же, что перечислены здесь;
+//   * изменение общих прототипов Drizzle: Object.getPrototypeOf(Reflect.get(tx, 'session'))
+//     .grab = function () { return this } отдаёт сырую session. Ловушки обёртки этого
+//     не видят (Н-1): прототип общий для всех транзакций, а не поле обёрнутого объекта;
+//   * повторный экспорт внутренностей db/ (installTransactionRunner, пул) из файла вне
+//     src/modules (например src/lib/x.ts): правило Т-4 действует только на модули.
+//   Тип Transaction (выше) закрывает tx.execute со строкой и tx._ без ESLint (Н-7г).
 //
 // Обёртка над объектом, которая после закрытия бросает TransactionClosedError на любое
 // обращение к его полям и методам. Почему обёрнута и session: построитель запроса
 // (tx.select()...) запоминает session транзакции и обращается к ней при выполнении.
 // Через обёрнутую session и запрос, собранный в работе, но выполненный после её конца,
 // получает ошибку, а не уходит на соединение, которое уже вернулось в пул.
+//
+// Н-6 (TASK-016): кроме get, у обёртки есть ловушки, которые бросают ошибку всегда.
+// Почему: Object.getOwnPropertyDescriptor(tx, 'session') не проходит через get и отдавал
+// сырую session; запись, defineProperty и delete могли бы подменить поля обёрнутого объекта.
+// Работе всё это не нужно: она пользуется только методами tx.
+const forbiddenReflection = {
+  getOwnPropertyDescriptor(): never {
+    throw new TransactionInternalsError();
+  },
+  defineProperty(): never {
+    throw new TransactionInternalsError();
+  },
+  set(): never {
+    throw new TransactionInternalsError();
+  },
+  deleteProperty(): never {
+    throw new TransactionInternalsError();
+  },
+  // Н-1 (TASK-018): смена прототипа подменила бы методы настоящей транзакции, и подменённый
+  // execute получил бы её в this (runTransaction вызывает tx.execute на сыром объекте).
+  setPrototypeOf(): never {
+    throw new TransactionInternalsError();
+  },
+  // Без этой ловушки Object.freeze(tx) успевал сделать настоящий объект нерасширяемым
+  // раньше, чем бросала defineProperty.
+  preventExtensions(): never {
+    throw new TransactionInternalsError();
+  },
+};
+
 function closable<T extends object>(target: T, isClosed: () => boolean): T {
   return new Proxy(target, {
+    ...forbiddenReflection,
     get(object, property, receiver) {
       if (isClosed()) {
         throw new TransactionClosedError();
       }
       const value: unknown = Reflect.get(object, property, receiver);
       if (property === 'session' && typeof value === 'object' && value !== null) {
-        return closable(value, isClosed);
+        return closableSession(value, isClosed);
       }
       return value;
     },
   });
+}
+
+// Обёртка над session транзакции. Отличие от closable: поле client (сырой клиент базы:
+// PoolClient у pg, PGlite в тестах) снаружи недоступно (Н-6).
+// Методы session отдаются обёрткой (guardedMethod): она вызывает метод на самой session,
+// потому что Drizzle внутри своих методов читает this.client, и если бы this была эта
+// обёртка, запрет client сломал бы все запросы.
+function closableSession<T extends object>(session: T, isClosed: () => boolean): T {
+  return new Proxy(session, {
+    ...forbiddenReflection,
+    get(object, property) {
+      if (isClosed()) {
+        throw new TransactionClosedError();
+      }
+      if (property === 'client') {
+        throw new TransactionInternalsError();
+      }
+      if (property === 'transaction') {
+        return forbiddenSessionTransaction(isClosed);
+      }
+      const value: unknown = Reflect.get(object, property);
+      return guardedMethod(value, object, isClosed);
+    },
+  });
+}
+
+// Н-2 (TASK-018): session.transaction(cb) на пуле pg отдаёт в cb сырую транзакцию с сырым
+// клиентом, а её commit фиксирует внешнюю транзакцию раньше времени. Drizzle сам этот метод
+// внутри транзакции не вызывает: точки сохранения идут через tx.transaction.
+// Почему функция, а не бросок при чтении поля: ошибка появляется в момент вызова,
+// как у остальных методов session (после конца работы это TransactionClosedError).
+function forbiddenSessionTransaction(isClosed: () => boolean): () => never {
+  return () => {
+    throw isClosed() ? new TransactionClosedError() : new TransactionInternalsError();
+  };
+}
+
+// Метод session отдаётся обёрткой, которая проверяет «транзакция закрыта» при каждом вызове,
+// а не только когда метод достают из session. Почему не bind: метод, сохранённый в работе
+// (const run = session.execute), после её конца ушёл бы в драйвер мимо охраны,
+// а на пуле pg соединение к этому времени уже отдано другому запросу (замечание 3, TASK-016).
+// Не метод (обычное поле): отдаётся как есть.
+function guardedMethod(value: unknown, session: object, isClosed: () => boolean): unknown {
+  if (typeof value !== 'function') {
+    return value;
+  }
+  return (...args: unknown[]): unknown => {
+    if (isClosed()) {
+      throw new TransactionClosedError();
+    }
+    return Reflect.apply(value, session, args);
+  };
 }
 
 // Общая часть withAccount и withoutAccount: транзакция, первым запросом настройка аккаунта,

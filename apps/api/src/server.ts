@@ -1,5 +1,7 @@
 import type { FastifyInstance } from 'fastify';
+import type { ApiSettings } from './api.ts';
 import { buildApp } from './app.ts';
+import { MemoryMailer } from './modules/auth/mailer.ts';
 import { ConfigError, loadConfig, type Config } from './config.ts';
 import { startupFailureLine } from './startup-error.ts';
 
@@ -33,12 +35,25 @@ async function connectDatabaseIfConfigured(app: FastifyInstance, config: Config)
   app.addHook('onClose', () => database.close());
 }
 
+// Маршруты кабинета (/api) подключаются, только если задан CABINET_URL.
+// Письма пока уходят в заглушку в памяти: настоящий сервис писем появится после ответа на В-7.
+function cabinetOptions(config: Config): { cabinet?: ApiSettings } {
+  if (config.cabinet === undefined) {
+    return {};
+  }
+  return { cabinet: { ...config.cabinet, mailer: new MemoryMailer() } };
+}
+
 const config = readConfigOrExit();
 let app: FastifyInstance | undefined;
 
 try {
   // buildApp тоже внутри try: он может упасть, например если proxy-addr не примет адрес.
-  app = buildApp({ logLevel: config.logLevel, trustProxy: config.trustProxy });
+  app = buildApp({
+    logLevel: config.logLevel,
+    trustProxy: config.trustProxy,
+    ...cabinetOptions(config),
+  });
   await connectDatabaseIfConfigured(app, config);
   await app.listen({ host: config.host, port: config.port });
   console.log(`Сервер запущен: http://${config.host}:${config.port}`);

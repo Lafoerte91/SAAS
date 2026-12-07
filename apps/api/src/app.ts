@@ -1,5 +1,6 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { HealthResponse } from '@saas/shared';
+import { registerApi, type ApiSettings } from './api.ts';
 import type { LogLevel } from './config.ts';
 import { handleFrameworkError, registerErrorHandlers } from './error-handlers.ts';
 import { loggerOptions, type LogStream } from './logger.ts';
@@ -12,6 +13,8 @@ export type AppOptions = {
   logStream?: LogStream;
   // Адреса прокси, которым можно верить в X-Forwarded-For. Пусто: не верим никому.
   trustProxy?: string[];
+  // Настройки кабинета. Не заданы: маршруты /api не подключаются (так каркас собирают тесты).
+  cabinet?: ApiSettings;
 };
 
 // Сборка приложения отдельно от запуска (server.ts):
@@ -34,6 +37,10 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
   app.get('/health', async (): Promise<HealthResponse> => {
     return { status: 'ok' };
   });
+
+  if (options.cabinet !== undefined) {
+    registerApi(app, options.cabinet);
+  }
 
   return app;
 }

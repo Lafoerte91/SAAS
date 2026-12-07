@@ -2,7 +2,9 @@ import { inspect } from 'node:util';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { DatabaseError, users, withAccount, withoutAccount } from '../src/db/index.ts';
+import { eq } from 'drizzle-orm';
 import { buildApp } from '../src/app.ts';
+import { InvalidIdError } from '../src/ids.ts';
 import { listAccountsOfUser } from '../src/modules/accounts/accounts.ts';
 import { captureLogs } from './helpers/log-capture.ts';
 import { createProductTestDatabase, type ProductTestDatabase } from './helpers/product-database.ts';
@@ -74,11 +76,24 @@ describe('ошибки базы без параметров и подробно�
     expect(Object.keys(error ?? {}).sort()).toEqual(['code', 'constraint', 'name', 'table']);
   });
 
-  it('неверная строка вместо номера пользователя: 22P02 без самой строки', async () => {
-    const error = await rejectionOf(listAccountsOfUser('not-a-uuid-secret-value'));
+  // TASK-019: listAccountsOfUser проверяет номер до базы (требование 11 docs/security/TASK-014.md),
+  // поэтому путь «база отвергла строку» проверяется прямым запросом, а функция модуля отдельно.
+  it('неверная строка вместо номера пользователя в запросе: 22P02 без самой строки', async () => {
+    const error = await rejectionOf(
+      withoutAccount((tx) =>
+        tx.select({ id: users.id }).from(users).where(eq(users.id, 'not-a-uuid-secret-value')),
+      ),
+    );
 
     expect(error).toBeInstanceOf(DatabaseError);
     expect(error).toMatchObject({ code: '22P02' });
+    expect(everythingIn(error)).not.toContain('secret-value');
+  });
+
+  it('listAccountsOfUser с неверной строкой: InvalidIdError до базы, без самой строки', async () => {
+    const error = await rejectionOf(listAccountsOfUser('not-a-uuid-secret-value'));
+
+    expect(error).toBeInstanceOf(InvalidIdError);
     expect(everythingIn(error)).not.toContain('secret-value');
   });
 

@@ -1,7 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { accounts, users, withAccount, withoutAccount, type Transaction } from '../src/db/index.ts';
-import { DatabaseError, NestedTransactionError, TransactionClosedError } from '../src/db/access.ts';
+import {
+  DatabaseError,
+  NestedTransactionError,
+  TransactionClosedError,
+  TransactionInternalsError,
+} from '../src/db/access.ts';
 import { createProductTestDatabase, type ProductTestDatabase } from './helpers/product-database.ts';
 
 // Н-1 (docs/security/TASK-014.md): охрана единственного пути не должна держаться на PGlite.
@@ -119,6 +124,182 @@ describe('охрана транзакции в withAccount и withoutAccount (Н
 
       const own = database.queries.slice(start).map((query) => query.sql);
       expect(own.at(-1)).toBe('select 1');
+    });
+  });
+
+  // TASK-016 (замечание к разделу 1 повторной проверки): Drizzle готовит запрос tx.execute
+  // сразу при вызове. Сейчас охрана срабатывает из-за внутреннего устройства Drizzle 0.45.4;
+  // тест нужен, чтобы при обновлении Drizzle это не пропало молча.
+  describe('ленивый tx.execute', () => {
+    it('собран в работе, выполнен после её конца: TransactionClosedError, в базу не ушёл', async () => {
+      const start = database.queries.length;
+      const result = await withAccount(accountA, async (tx) => ({
+        lazy: tx.execute(sql`select 'lazy-execute-marker'`),
+      }));
+
+      const error = await rejectionOf(Promise.resolve().then(() => result.lazy));
+
+      expect(error).toBeInstanceOf(TransactionClosedError);
+      const own = database.queries.slice(start).map((query) => query.sql);
+      expect(own.some((text) => text.includes('lazy-execute-marker'))).toBe(false);
+    });
+  });
+
+  // Н-6 (TASK-016): обход обёртки транзакции отражением и приведением типа.
+  // Object.getOwnPropertyDescriptor не проходит через ловушку get и отдавал сырую session,
+  // а через session.client был виден сырой клиент базы. Работе такие обращения не нужны.
+  describe('обход обёртки отражением (Н-6)', () => {
+    // Тип для приведения: так обходят типы Drizzle, где session и client не видны.
+    type Internals = { session: { client: unknown } };
+
+    // Вызвать действие внутри работы и вернуть брошенную ошибку (null, если не бросило).
+    async function errorInsideWork(action: (tx: Transaction) => unknown): Promise<unknown> {
+      return withAccount(accountA, async (tx) => {
+        try {
+          action(tx);
+          return null;
+        } catch (error) {
+          return error;
+        }
+      });
+    }
+
+    it.each([
+      [
+        'Object.getOwnPropertyDescriptor(tx, "session")',
+        (tx: Transaction) => Object.getOwnPropertyDescriptor(tx, 'session'),
+      ],
+      [
+        'Object.getOwnPropertyDescriptors(tx)',
+        (tx: Transaction) => Object.getOwnPropertyDescriptors(tx),
+      ],
+      ['{ ...tx }', (tx: Transaction) => ({ ...tx })],
+      ['Object.entries(tx)', (tx: Transaction) => Object.entries(tx)],
+      [
+        'Object.defineProperty(tx, …)',
+        (tx: Transaction) => Object.defineProperty(tx, 'extra', { value: 1 }),
+      ],
+      [
+        'tx.поле = значение',
+        (tx: Transaction) => {
+          (tx as unknown as Record<string, unknown>).extra = 1;
+        },
+      ],
+      ['delete tx.поле', (tx: Transaction) => Reflect.deleteProperty(tx, 'session')],
+      [
+        '(tx as …).session.client',
+        (tx: Transaction) => (tx as unknown as Internals).session.client,
+      ],
+      [
+        'Object.getOwnPropertyDescriptor(session, "client")',
+        (tx: Transaction) =>
+          Object.getOwnPropertyDescriptor((tx as unknown as Internals).session, 'client'),
+      ],
+      [
+        'Object.defineProperty(session, …)',
+        (tx: Transaction) =>
+          Object.defineProperty((tx as unknown as Internals).session, 'client', { value: 1 }),
+      ],
+      // Н-1 (docs/security/TASK-016.md): смена прототипа подменила бы методы настоящей
+      // транзакции. Прототип ставится тот же самый: без ловушки это ничего не ломает.
+      [
+        'Object.setPrototypeOf(tx, …)',
+        (tx: Transaction) => Object.setPrototypeOf(tx, Object.getPrototypeOf(tx)),
+      ],
+      ['Object.preventExtensions(tx)', (tx: Transaction) => Object.preventExtensions(tx)],
+      [
+        'Object.setPrototypeOf(session, …)',
+        (tx: Transaction) => {
+          const session = (tx as unknown as Internals).session;
+          return Object.setPrototypeOf(session, Object.getPrototypeOf(session));
+        },
+      ],
+      [
+        'Object.preventExtensions(session)',
+        (tx: Transaction) => Object.preventExtensions((tx as unknown as Internals).session),
+      ],
+    ])('внутри работы %s: TransactionInternalsError', async (_name, action) => {
+      expect(await errorInsideWork(action)).toBeInstanceOf(TransactionInternalsError);
+    });
+
+    it('после конца работы getOwnPropertyDescriptor и session.client тоже бросают', async () => {
+      let saved: Transaction | undefined;
+      await withAccount(accountA, async (tx) => {
+        saved = tx;
+      });
+
+      expect(() => saved && Object.getOwnPropertyDescriptor(saved, 'session')).toThrow();
+      expect(() => (saved as unknown as Internals).session.client).toThrow();
+    });
+
+    it('обычные запросы и точка сохранения (tx.transaction) работают', async () => {
+      const names = await withAccount(accountA, async (tx) => {
+        const inner = await tx.transaction((savepoint) =>
+          savepoint.select({ name: accounts.name }).from(accounts),
+        );
+        const outer = await tx.select({ name: accounts.name }).from(accounts);
+        return [...inner, ...outer];
+      });
+
+      expect(names).toEqual([{ name: 'Аккаунт A' }, { name: 'Аккаунт A' }]);
+    });
+
+    // Замечание 3 reviewer (TASK-016, круг 1): метод session был привязан через bind
+    // к сырой session. Сохранённый в работе, после её конца он уходил в драйвер мимо охраны,
+    // а на пуле pg это соединение уже отдано другому запросу.
+    it('метод session, сохранённый в работе, после её конца бросает TransactionClosedError', async () => {
+      type SessionInternals = { session: { execute(query: unknown): Promise<unknown> } };
+      const start = database.queries.length;
+      const execute = await withAccount(
+        accountA,
+        async (tx) => (tx as unknown as SessionInternals).session.execute,
+      );
+
+      const error = await rejectionOf(
+        Promise.resolve().then(() => execute(sql`select 'saved-session-method'`)),
+      );
+
+      expect(error).toBeInstanceOf(TransactionClosedError);
+      const own = database.queries.slice(start).map((query) => query.sql);
+      expect(own.some((text) => text.includes('saved-session-method'))).toBe(false);
+    });
+
+    // Н-2 (docs/security/TASK-016.md): session.transaction(cb) на пуле pg отдаёт в cb сырую
+    // транзакцию с сырым клиентом. Точки сохранения идут через tx.transaction, не через session.
+    it('session.transaction внутри работы: TransactionInternalsError, работа cb не запускается', async () => {
+      type SessionInternals = {
+        session: { transaction(work: () => Promise<void>): Promise<void> };
+      };
+      let started = false;
+
+      const error = await withAccount(accountA, (tx) =>
+        rejectionOf(
+          Promise.resolve().then(() =>
+            (tx as unknown as SessionInternals).session.transaction(async () => {
+              started = true;
+            }),
+          ),
+        ),
+      );
+
+      expect(error).toBeInstanceOf(TransactionInternalsError);
+      expect(started).toBe(false);
+    });
+
+    it('вложенная точка сохранения (tx.transaction в tx.transaction) работает', async () => {
+      const names = await withAccount(accountA, (tx) =>
+        tx.transaction((outer) =>
+          outer.transaction((inner) => inner.select({ name: accounts.name }).from(accounts)),
+        ),
+      );
+
+      expect(names).toEqual([{ name: 'Аккаунт A' }]);
+    });
+
+    it('текст ошибки постоянный и понятный', () => {
+      expect(new TransactionInternalsError().message).toBe(
+        'внутренние поля tx недоступны: работайте с базой только через методы tx',
+      );
     });
   });
 

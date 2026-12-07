@@ -50,6 +50,49 @@ describe('правила ESLint слоя данных', () => {
       );
     });
 
+    // Н-4 (docs/security/TASK-016.md): одно приведение tx as PgTransaction возвращает полный
+    // тип транзакции (execute со строкой, поле _). Модулям эти типы не нужны.
+    // Сам импорт и раньше попадал под шаблон драйверов 'pg-*' (он совпадает с частью пути
+    // pg-core), но случайно и с текстом про драйвер. Тест держит отдельный запрет с причиной.
+    it.each(['PgTransaction', 'PgDatabase', 'PgSession'])(
+      "import type { %s } from 'drizzle-orm/pg-core': запрещено, в тексте названа причина",
+      async (typeName) => {
+        const code = `import type { ${typeName} } from 'drizzle-orm/pg-core';\nexport type T = ${typeName}<never>;\n`;
+
+        const [result] = await eslint.lintText(code, { filePath: join(repoRoot, moduleFile) });
+        const messages = (result?.messages ?? [])
+          .filter((message) => message.ruleId === 'no-restricted-imports')
+          .map((message) => message.message);
+
+        expect(messages.some((text) => text.includes('полный тип транзакции (Н-4)'))).toBe(true);
+      },
+    );
+
+    // TASK-019: drizzle-orm/pg-core модулям не нужен целиком (таблицы описаны в db/schema.ts),
+    // запрет явный, а не через случайное совпадение с шаблоном драйверов 'pg-*'.
+    it.each([
+      "import { pgTable } from 'drizzle-orm/pg-core';",
+      "import type { PgRaw } from 'drizzle-orm/pg-core/query-builders/raw';",
+      "import { PgDialect } from 'drizzle-orm/pg-core/dialect';",
+    ])('%s: запрещено, в тексте названа причина', async (line) => {
+      const [result] = await eslint.lintText(`${line}\nexport {};\n`, {
+        filePath: join(repoRoot, moduleFile),
+      });
+      const messages = (result?.messages ?? [])
+        .filter((message) => message.ruleId === 'no-restricted-imports')
+        .map((message) => message.message);
+
+      expect(messages.some((text) => text.includes('drizzle-orm/pg-core модулям не нужен'))).toBe(
+        true,
+      );
+    });
+
+    it("динамический import('drizzle-orm/pg-core/dialect'): запрещено", async () => {
+      const code = "export const load = () => import('drizzle-orm/pg-core/dialect');\n";
+
+      expect(await rulesHit(code, moduleFile)).toContain('no-restricted-syntax');
+    });
+
     it('импорт из db/index.ts разрешён', async () => {
       const code =
         "import { withAccount } from '../../db/index.ts';\nexport const f = withAccount;\n";
@@ -201,18 +244,24 @@ describe('правила ESLint слоя данных', () => {
 
     // З-1 (круг 3): подготовленный запрос хранит соединение напрямую и обходит охрану
     // «транзакция закрыта» в db/access.ts; tx._ это внутреннее поле Drizzle с session.
-    it.each(["tx.select().from(t).prepare('x')", 'tx._.session', "tx['prepare']", "tx['_']"])(
-      '%s: запрещено',
-      async (expression) => {
-        const code =
-          'declare const tx: { select(): { from(t: unknown): { prepare(name: string): unknown } }; _: { session: unknown }; prepare: unknown };\n' +
-          'declare const t: unknown;\n' +
-          `export const q = ${expression};\n`;
+    // Н-2 (docs/security/TASK-016.md): _prepare() это внутренний метод построителя, тот же
+    // подготовленный запрос под другим именем.
+    it.each([
+      "tx.select().from(t).prepare('x')",
+      'tx._.session',
+      "tx['prepare']",
+      "tx['_']",
+      'tx.select().from(t)._prepare()',
+      "tx['_prepare']",
+    ])('%s: запрещено', async (expression) => {
+      const code =
+        'declare const tx: { select(): { from(t: unknown): { prepare(name: string): unknown } }; _: { session: unknown }; prepare: unknown };\n' +
+        'declare const t: unknown;\n' +
+        `export const q = ${expression};\n`;
 
-        expect(await rulesHit(code, srcFile)).toContain('no-restricted-syntax');
-        expect(await rulesHit(code, moduleFile)).toContain('no-restricted-syntax');
-      },
-    );
+      expect(await rulesHit(code, srcFile)).toContain('no-restricted-syntax');
+      expect(await rulesHit(code, moduleFile)).toContain('no-restricted-syntax');
+    });
 
     // З-1: то же деструктуризацией, по образцу raw и identifier.
     it.each([
@@ -223,6 +272,8 @@ describe('правила ESLint слоя данных', () => {
       'const {\n  inner: { prepare },\n} = wrap;\nexport { prepare };\n',
       'export const f = ({ prepare }: { prepare: unknown }) => prepare;\n',
       'export const g = ({ _ }: { _: unknown }) => _;\n',
+      'const { _prepare } = q;\nexport { _prepare };\n',
+      "const { ['_prepare']: p } = q;\nexport { p };\n",
     ])('деструктуризация prepare / _ запрещена: %s', async (statement) => {
       const code =
         'declare const q: { prepare: unknown };\n' +
@@ -283,6 +334,226 @@ describe('правила ESLint слоя данных', () => {
     );
   });
 
+  // Н-7а (TASK-016): .tsx, .jsx, .cjs тоже запускаются tsx и Node, правила действуют и на них.
+  describe('файлы .tsx, .jsx, .cjs', () => {
+    const esmCode = "import { sql } from 'drizzle-orm';\nexport const q = sql.raw('select 1');\n";
+    // В .cjs нет import: модуль CommonJS подключает пакеты через require.
+    const cjsCode = "const { sql } = require('drizzle-orm');\nexports.q = sql.raw('select 1');\n";
+
+    it.each([
+      ['tsx', esmCode],
+      ['jsx', esmCode],
+      ['cjs', cjsCode],
+    ])('.%s: sql.raw запрещён (Т-1)', async (extension, code) => {
+      expect(await rulesHit(code, `apps/api/src/__lint_probe__.${extension}`)).toContain(
+        'no-restricted-properties',
+      );
+    });
+
+    it.each(['tsx', 'jsx'])(
+      '.%s в модуле: драйвер и внутренние файлы db/ запрещены',
+      async (ext) => {
+        const code =
+          "import pg from 'pg';\nimport { installTransactionRunner } from '../../db/access.ts';\n" +
+          'export const parts = [pg, installTransactionRunner];\n';
+        const hit = await rulesHit(code, `apps/api/src/modules/accounts/__lint_probe__.${ext}`);
+
+        expect(hit.filter((rule) => rule === 'no-restricted-imports')).toHaveLength(2);
+      },
+    );
+
+    it.each(['tsx', 'jsx', 'cjs'])(
+      '.%s в модуле: динамический import драйвера запрещён',
+      async (ext) => {
+        const code = "exports.load = () => import('pg');\n";
+
+        expect(
+          await rulesHit(code, `apps/api/src/modules/accounts/__lint_probe__.${ext}`),
+        ).toContain('no-restricted-syntax');
+      },
+    );
+
+    it('.cjs в модуле: require драйвера запрещён', async () => {
+      const code = "const pg = require('pg');\nexports.pg = pg;\n";
+
+      expect(await rulesHit(code, 'apps/api/src/modules/accounts/__lint_probe__.cjs')).toContain(
+        '@typescript-eslint/no-require-imports',
+      );
+    });
+  });
+
+  // Н-7б (TASK-016): Node и tsx принимают обратную косую черту как разделитель пути.
+  describe('путь к db/ с обратной косой чертой', () => {
+    it.each([
+      "import { installTransactionRunner } from '../../db\\\\access.ts';",
+      "import { installTransactionRunner } from '..\\\\..\\\\db\\\\access.ts';",
+      "import { installTransactionRunner } from '../../db\\\\connection.ts';",
+    ])('%s: запрещено', async (line) => {
+      const code = `${line}\nexport const f = installTransactionRunner;\n`;
+
+      expect(await rulesHit(code, moduleFile)).toContain('no-restricted-imports');
+    });
+
+    it.each(["import('../../db\\\\access.ts')", "import('..\\\\..\\\\db\\\\connection.ts')"])(
+      'динамический %s: запрещено',
+      async (expression) => {
+        const code = `export const load = () => ${expression};\n`;
+
+        expect(await rulesHit(code, moduleFile)).toContain('no-restricted-syntax');
+      },
+    );
+  });
+
+  // Н-7в (TASK-016): createRequire(import.meta.url)('pg') подключает драйвер без import.
+  describe('createRequire в модуле', () => {
+    it.each([
+      "import { createRequire } from 'node:module';",
+      "import { createRequire } from 'module';",
+      "import * as nodeModule from 'node:module';",
+      "import nodeModule from 'module';",
+    ])('%s: запрещено', async (line) => {
+      const code = `${line}\nexport {};\n`;
+
+      expect(await rulesHit(code, moduleFile)).toContain('no-restricted-imports');
+    });
+
+    it.each(["import('node:module')", "import('module')"])(
+      'динамический %s: запрещено',
+      async (expression) => {
+        const code = `export const load = () => ${expression};\n`;
+
+        expect(await rulesHit(code, moduleFile)).toContain('no-restricted-syntax');
+      },
+    );
+
+    it('вне модулей createRequire не запрещён этим правилом', async () => {
+      const code =
+        "import { createRequire } from 'node:module';\nexport const r = createRequire;\n";
+
+      expect(await rulesHit(code, srcFile)).toEqual([]);
+    });
+  });
+
+  // Н-5 (TASK-016): внутри работы withAccount / withoutAccount ошибка базы сырая, с почтой
+  // и хешем. Обернуть её через cause значит унести их в журнал. Ловить ошибку базы
+  // нужно снаружи, где она уже DatabaseError.
+  describe('cause внутри работы withAccount / withoutAccount', () => {
+    const prelude =
+      "import { withAccount, withoutAccount } from '../../db/index.ts';\n" +
+      'declare function insertUser(): Promise<void>;\n' +
+      'declare const db: { withAccount: typeof withAccount };\n' +
+      // Чтобы в разрешённых случаях не сработало правило о неиспользуемых именах.
+      'export const used = [withAccount, withoutAccount, db];\n';
+
+    it.each([
+      [
+        'new Error(…, { cause: error }) в catch',
+        'export const f = () => withoutAccount(async () => {\n' +
+          '  try { await insertUser(); } catch (error) { throw new Error("почта занята", { cause: error }); }\n' +
+          '});\n',
+      ],
+      [
+        'сокращённая запись { cause } в catch',
+        'export const f = (id: string) => withAccount(id, async () => {\n' +
+          '  try { await insertUser(); } catch (cause) { throw new Error("x", { cause }); }\n' +
+          '});\n',
+      ],
+      [
+        'присваивание wrapped.cause = error в catch',
+        'export const f = () => withoutAccount(async () => {\n' +
+          '  try { await insertUser(); } catch (error) { const wrapped = new Error("x"); wrapped.cause = error; throw wrapped; }\n' +
+          '});\n',
+      ],
+      [
+        'ключ-строка { "cause": error }',
+        'export const f = () => withoutAccount(async () => {\n' +
+          '  try { await insertUser(); } catch (error) { throw new Error("x", { "cause": error }); }\n' +
+          '});\n',
+      ],
+      [
+        '.catch((error) => …{ cause: error }) у обещания',
+        'export const f = () => withoutAccount(() =>\n' +
+          '  insertUser().catch((error: unknown) => { throw new Error("x", { cause: error }); }),\n' +
+          ');\n',
+      ],
+      [
+        'вызов через объект db.withAccount',
+        'export const f = (id: string) => db.withAccount(id, async () => {\n' +
+          '  try { await insertUser(); } catch (error) { throw new Error("x", { cause: error }); }\n' +
+          '});\n',
+      ],
+    ])('%s: запрещено', async (_name, body) => {
+      expect(await rulesHit(prelude + body, moduleFile)).toContain('no-restricted-syntax');
+    });
+
+    it.each([
+      [
+        'cause снаружи работы: там уже DatabaseError',
+        'export async function f() {\n' +
+          '  try { await withoutAccount(() => insertUser()); }\n' +
+          '  catch (error) { throw new Error("почта занята", { cause: error }); }\n' +
+          '}\n',
+      ],
+      [
+        'catch внутри работы без cause (откат точки сохранения)',
+        'export const f = () => withoutAccount(async () => {\n' +
+          '  try { await insertUser(); } catch { return "занято"; }\n' +
+          '  return "ok";\n' +
+          '});\n',
+      ],
+    ])('%s: разрешено', async (_name, body) => {
+      expect(await rulesHit(prelude + body, moduleFile)).toEqual([]);
+    });
+  });
+
+  // TASK-019 (решение по TASK-014): к базе напрямую подключаются только src/db/** и src/server.ts.
+  // Остальной код сервера (app.ts, общие файлы, модули) получает базу через db/index.ts.
+  describe('весь apps/api/src, кроме db/ и server.ts, не подключается к базе сам', () => {
+    const otherFiles = ['apps/api/src/__lint_probe__.ts', 'apps/api/src/lib/__lint_probe__.ts'];
+
+    it.each(
+      otherFiles.flatMap((file) =>
+        [
+          "import pg from 'pg';",
+          "import { PGlite } from '@electric-sql/pglite';",
+          "import { drizzle } from 'drizzle-orm/node-postgres';",
+          "import { installTransactionRunner } from './db/access.ts';",
+          "import { connectServerDatabase } from '../db/connection.ts';",
+          "import { installTransactionRunner } from './db\\\\access.ts';",
+        ].map((line) => [file, line]),
+      ),
+    )('%s: %s запрещено', async (file, line) => {
+      expect(await rulesHit(`${line}\nexport {};\n`, file)).toContain('no-restricted-imports');
+    });
+
+    it.each(["import('pg')", "import('./db/connection.ts')", 'import(name)'])(
+      'динамический %s: запрещено',
+      async (expression) => {
+        const code = `declare const name: string;\nexport const load = () => ${expression};\n`;
+
+        expect(await rulesHit(code, srcFile)).toContain('no-restricted-syntax');
+      },
+    );
+
+    it('импорт из ./db/index.ts разрешён', async () => {
+      const code = "import { withAccount } from './db/index.ts';\nexport const f = withAccount;\n";
+
+      expect(await rulesHit(code, srcFile)).toEqual([]);
+    });
+
+    it('src/server.ts: подключение базы разрешено', async () => {
+      const code = "export const load = () => import('./db/connection.ts');\n";
+
+      expect(await rulesHit(code, 'apps/api/src/server.ts')).toEqual([]);
+    });
+
+    it('src/db/: драйвер разрешён', async () => {
+      const code = "import { Pool } from 'pg';\nexport const P = Pool;\n";
+
+      expect(await rulesHit(code, 'apps/api/src/db/__lint_probe__.ts')).toEqual([]);
+    });
+  });
+
   // Н-3: правило Т-1 и Т-4 нельзя выключить комментарием в коде apps/api/src.
   describe('комментарии eslint-disable не выключают правила', () => {
     it.each([
@@ -308,14 +579,15 @@ describe('правила ESLint слоя данных', () => {
 });
 
 describe('поиск по коду сервера', () => {
-  // Все файлы кода в apps/api/src (.ts, .mts, .cts, .js, .mjs) с путём относительно src.
+  // Все файлы кода в apps/api/src (.ts, .tsx, .mts, .cts, .js, .jsx, .mjs, .cjs)
+  // с путём относительно src. .tsx, .jsx, .cjs добавлены в TASK-016 (Н-7а).
   function sourceFiles(directory: string): string[] {
     return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
       const path = join(directory, entry.name);
       if (entry.isDirectory()) {
         return sourceFiles(path);
       }
-      return /\.(ts|mts|cts|js|mjs)$/.test(entry.name) ? [path] : [];
+      return /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs)$/.test(entry.name) ? [path] : [];
     });
   }
 

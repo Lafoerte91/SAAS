@@ -46,26 +46,27 @@ const sqlFromStringsSelectors = [
     // Почему: подготовленный запрос хранит соединение напрямую и выполняется мимо охраны
     // «транзакция закрыта» из db/access.ts, а _ это внутреннее поле Drizzle (через него
     // доступна session транзакции). В коде сервера таких обращений нет.
-    selector: 'MemberExpression[property.name=/^(prepare|_)$/]',
+    // Н-2 (TASK-018): _prepare это внутренний метод построителя, тот же подготовленный запрос.
+    selector: 'MemberExpression[property.name=/^(_?prepare|_)$/]',
     message:
       '.prepare() и поле _ запрещены: подготовленный запрос и внутреннее поле Drizzle обходят охрану транзакции в db/access.ts.',
   },
   {
     // То же через квадратные скобки: tx['prepare'], tx['_'].
-    selector: 'MemberExpression[computed=true][property.value=/^(prepare|_)$/]',
+    selector: 'MemberExpression[computed=true][property.value=/^(_?prepare|_)$/]',
     message:
       '.prepare() и поле _ запрещены: подготовленный запрос и внутреннее поле Drizzle обходят охрану транзакции в db/access.ts.',
   },
   {
     // То же деструктуризацией: const { prepare } = q, const { _ } = tx, вложенная
     // const { a: { _ } } = x и в параметрах функции ({ prepare }) => ...
-    selector: 'ObjectPattern > Property[key.name=/^(prepare|_)$/]',
+    selector: 'ObjectPattern > Property[key.name=/^(_?prepare|_)$/]',
     message:
       '.prepare() и поле _ запрещены: подготовленный запрос и внутреннее поле Drizzle обходят охрану транзакции в db/access.ts.',
   },
   {
     // С ключом-строкой: const { ['prepare']: p } = q.
-    selector: 'ObjectPattern > Property[key.value=/^(prepare|_)$/]',
+    selector: 'ObjectPattern > Property[key.value=/^(_?prepare|_)$/]',
     message:
       '.prepare() и поле _ запрещены: подготовленный запрос и внутреннее поле Drizzle обходят охрану транзакции в db/access.ts.',
   },
@@ -82,8 +83,11 @@ const rawSqlImports = ['drizzle-orm', 'drizzle-orm/sql', 'drizzle-orm/sql/sql'].
 }));
 
 // Файлы кода сервера: не только .ts. Н-3: файл .mts или .js в src иначе обходил бы правила.
-const apiSourceFiles = ['apps/api/src/**/*.{ts,mts,cts,js,mjs}'];
-const apiModuleFiles = ['apps/api/src/modules/**/*.{ts,mts,cts,js,mjs}'];
+// Н-7а (TASK-016): .tsx, .jsx и .cjs тоже, их запускают tsx и Node. Для .jsx этот список
+// нужен ещё и затем, чтобы `eslint .` вообще проверял такие файлы: без блока с files,
+// где есть .jsx, ESLint их пропускает.
+const apiSourceFiles = ['apps/api/src/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}'];
+const apiModuleFiles = ['apps/api/src/modules/**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}'];
 
 // Т-4: модуль не подключается к базе сам. Пакеты драйверов и внутренние файлы db/.
 const driverPackages = [
@@ -99,24 +103,107 @@ const driverPackages = [
 const driverMessage =
   'Модуль не подключается к базе сам: только withAccount/withoutAccount из db/index.ts.';
 const dbInternalsMessage = 'Из папки db/ модулям доступен только db/index.ts.';
+// Н-4 (TASK-018): одно приведение tx as PgTransaction<...> возвращает полный тип транзакции
+// (execute со строкой, поле _) в обход суженного типа Transaction из db/access.ts.
+// Весь путь drizzle-orm/pg-core модулям тоже запрещён (pgCorePackages ниже), но этот запрет
+// оставлен отдельно: он называет причину именно для этих трёх типов.
+const fullTransactionTypeImports = {
+  name: 'drizzle-orm/pg-core',
+  importNames: ['PgTransaction', 'PgDatabase', 'PgSession'],
+  message:
+    'PgTransaction, PgDatabase и PgSession возвращают полный тип транзакции (Н-4). В модулях только тип Transaction из db/index.ts.',
+};
+// TASK-019: drizzle-orm/pg-core модулям не нужен вовсе: таблицы описаны в db/schema.ts,
+// тип транзакции даёт db/index.ts. Явный запрет пути и всех его подпутей (pg-core/dialect,
+// pg-core/query-builders/... ), а не случайное совпадение с шаблоном драйверов 'pg-*'.
+const pgCoreMessage =
+  'drizzle-orm/pg-core модулям не нужен: таблицы и тип Transaction берите из db/index.ts (полный тип транзакции и внутренности Drizzle обходят охрану db/access.ts).';
+const pgCorePackages = ['drizzle-orm/pg-core', 'drizzle-orm/pg-core/*'];
+// Н-7в (TASK-016): createRequire из node:module подключает драйвер без import:
+// createRequire(import.meta.url)('pg'). Модулям он не нужен.
+// Известные пределы (решение главной сессии, TASK-016): правило не ловит
+// process.getBuiltinModule('node:module').createRequire(...) и module.require('pg') в .cjs.
+// Правила ESLint защищают от случайной ошибки, а не от намеренного обхода; его ловит ревью.
+const nodeModuleMessage =
+  'createRequire (node:module) в модулях запрещён: так подключается драйвер в обход правил (Т-4).';
+const nodeModuleImports = ['node:module', 'module'].map((name) => ({
+  name,
+  message: nodeModuleMessage,
+}));
 
 // Т-4 для динамического import(): no-restricted-imports его не видит.
 // Почему \x2F вместо /: в селекторе ESLint (esquery) регулярное выражение кончается на первом /.
+// Первые два и последний селекторы действуют во всём apps/api/src, кроме db/ и server.ts
+// (databaseAccessSelectors), остальные только в модулях.
+const driverImportSelector = {
+  selector:
+    'ImportExpression[source.value=/^(pg|pg\\x2F.*|pg-.*|@electric-sql\\x2F.*|drizzle-orm\\x2F(node-postgres|pglite)(\\x2F.*)?)$/]',
+  message: driverMessage,
+};
+const dbInternalsImportSelector = {
+  // Н-7б (TASK-016): [\\\x2F] это «/ или \». Node и tsx принимают обратную косую черту
+  // как разделитель пути, поэтому '../../db\access.ts' ведёт в тот же файл.
+  // Флаг i: на Windows путь '../../DB/access.ts' тоже находит файл.
+  selector: 'ImportExpression[source.value=/(^|[\\\\\\x2F])db[\\\\\\x2F](?!index\\.ts$)/i]',
+  message: dbInternalsMessage,
+};
+const nonLiteralImportSelector = {
+  // import(переменная), import(`...${x}`), import('a' + b): путь не проверить статически.
+  selector: "ImportExpression:not([source.type='Literal'])",
+  message: 'Динамический import модуля только с путём-строкой: так видно, что импортируется (Т-4).',
+};
+const databaseAccessSelectors = [
+  driverImportSelector,
+  dbInternalsImportSelector,
+  nonLiteralImportSelector,
+];
 const dynamicImportSelectors = [
+  ...databaseAccessSelectors,
   {
-    selector:
-      'ImportExpression[source.value=/^(pg|pg\\x2F.*|pg-.*|@electric-sql\\x2F.*|drizzle-orm\\x2F(node-postgres|pglite)(\\x2F.*)?)$/]',
-    message: driverMessage,
+    selector: 'ImportExpression[source.value=/^(node:)?module$/]',
+    message: nodeModuleMessage,
   },
   {
-    selector: 'ImportExpression[source.value=/(^|\\x2F)db\\x2F(?!index\\.ts$)/]',
+    selector: 'ImportExpression[source.value=/^drizzle-orm\\x2Fpg-core(\\x2F.*)?$/]',
+    message: pgCoreMessage,
+  },
+];
+
+// Т-4 для обычного import: драйвер и любой файл папки db/, кроме index.ts.
+const databaseAccessPatterns = [
+  { group: driverPackages, message: driverMessage },
+  {
+    // [\\/] это «/ или \» (Н-7б, TASK-016): обратная косая черта тоже разделитель пути
+    // для Node и tsx. Регистр букв здесь не учитывается и так (настройка правила по умолчанию).
+    regex: '(^|[\\\\/])db[\\\\/](?!index\\.ts$)',
     message: dbInternalsMessage,
   },
+];
+
+// Н-5 (TASK-016): внутри работы withAccount / withoutAccount ошибка базы сырая: в её тексте
+// и полях значения запроса (почта, хеш пароля). Обернуть её в свою ошибку через cause
+// значит унести их в журнал. Ловить ошибку базы нужно снаружи вызова: там она уже
+// DatabaseError (только код, ограничение, таблица). Требование 19 docs/security/TASK-014.md.
+// Селектор ищет cause внутри catch (или .catch() у обещания) где-то в аргументах вызова
+// withAccount / withoutAccount, в том числе db.withAccount(...).
+// Предел (статически не ловится, требование для ревью): работа, вынесенная в отдельную
+// функцию (withAccount(id, createUser)), функция-помощник, которая оборачивает ошибку,
+// вызов под другим именем (import { withAccount as w }), запись ошибки в журнал из работы.
+const workCall =
+  'CallExpression:matches([callee.name=/^(withAccount|withoutAccount)$/], [callee.property.name=/^(withAccount|withoutAccount)$/])';
+const catchPlace = ":matches(CatchClause, CallExpression[callee.property.name='catch'])";
+const causeInsideWorkMessage =
+  'Внутри работы withAccount / withoutAccount ошибку не оборачивайте через cause: в ней значения запроса (почта, хеш). Ловите DatabaseError снаружи вызова (Н-5).';
+const causeInsideWorkSelectors = [
   {
-    // import(переменная), import(`...${x}`), import('a' + b): путь не проверить статически.
-    selector: "ImportExpression:not([source.type='Literal'])",
-    message:
-      'Динамический import модуля только с путём-строкой: так видно, что импортируется (Т-4).',
+    // { cause: error }, { cause }, { 'cause': error }.
+    selector: `${workCall} ${catchPlace} :matches(Property[key.name='cause'], Property[key.value='cause'])`,
+    message: causeInsideWorkMessage,
+  },
+  {
+    // wrapped.cause = error.
+    selector: `${workCall} ${catchPlace} AssignmentExpression > MemberExpression.left[property.name='cause']`,
+    message: causeInsideWorkMessage,
   },
 ];
 
@@ -167,6 +254,22 @@ export default defineConfig([
     },
   },
   {
+    // Т-4 на весь код сервера (решение по TASK-014, сделано в TASK-019): драйвер базы
+    // и внутренние файлы db/ подключают только сама папка db/ и точка входа server.ts.
+    // Остальной код (app.ts, общие файлы, модули) получает базу через db/index.ts.
+    // Правила Т-1 повторены: этот блок заменяет no-restricted-imports и no-restricted-syntax
+    // из блока выше.
+    files: apiSourceFiles,
+    ignores: ['apps/api/src/db/**', 'apps/api/src/server.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        { paths: rawSqlImports, patterns: databaseAccessPatterns },
+      ],
+      'no-restricted-syntax': ['error', ...sqlFromStringsSelectors, ...databaseAccessSelectors],
+    },
+  },
+  {
     // Т-4: модули получают базу только через withAccount и withoutAccount из src/db/index.ts.
     // Драйвер, пул и внутренние файлы db/ (подключение, установка пути) им недоступны.
     files: apiModuleFiles,
@@ -176,19 +279,17 @@ export default defineConfig([
       'no-restricted-imports': [
         'error',
         {
-          paths: rawSqlImports,
-          patterns: [
-            { group: driverPackages, message: driverMessage },
-            {
-              // Любой файл папки db/, кроме index.ts.
-              regex: '(^|/)db/(?!index\\.ts$)',
-              message: dbInternalsMessage,
-            },
-          ],
+          paths: [...rawSqlImports, ...nodeModuleImports, fullTransactionTypeImports],
+          patterns: [...databaseAccessPatterns, { group: pgCorePackages, message: pgCoreMessage }],
         },
       ],
       // Т-1 повторён здесь намеренно: этот блок заменяет no-restricted-syntax из блока выше.
-      'no-restricted-syntax': ['error', ...sqlFromStringsSelectors, ...dynamicImportSelectors],
+      'no-restricted-syntax': [
+        'error',
+        ...sqlFromStringsSelectors,
+        ...dynamicImportSelectors,
+        ...causeInsideWorkSelectors,
+      ],
     },
   },
   {

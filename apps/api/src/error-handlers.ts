@@ -1,5 +1,6 @@
 import type { FastifyError, FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { ZodError } from 'zod';
+import { HttpError } from './http-error.ts';
 import { securityHeaders } from './security-headers.ts';
 
 // Тела ответов об ошибках постоянные. Текст исключения, стек и адрес запроса
@@ -40,6 +41,12 @@ function replyInternalError(error: unknown, request: FastifyRequest, reply: Fast
 // (throw null, throw 'строка', Promise.reject() без аргумента), и Fastify передаёт
 // сюда это значение как есть. С unknown TypeScript не даст обратиться к полям без проверки.
 function handleError(error: unknown, request: FastifyRequest, reply: FastifyReply) {
+  // Отказ, брошенный нашим кодом: код ответа и постоянный код ошибки из самого отказа.
+  if (error instanceof HttpError) {
+    request.log.info({ code: error.code }, 'отказ в запросе');
+    return reply.status(error.statusCode).send({ error: error.code });
+  }
+
   if (error instanceof ZodError) {
     request.log.info({ err: error }, 'входные данные не прошли проверку');
     return reply.status(400).send({ error: 'validation_error', fields: invalidFields(error) });

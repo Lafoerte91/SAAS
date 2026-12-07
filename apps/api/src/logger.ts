@@ -1,4 +1,5 @@
 import type { LogLevel } from './config.ts';
+import { hideDatabaseErrors, serializeError } from './log-database-errors.ts';
 
 // Куда писать строки журнала. По умолчанию pino пишет в stdout,
 // тесты подставляют свой приёмник, чтобы прочитать строки.
@@ -101,10 +102,12 @@ export function loggerOptions(logLevel: LogLevel | undefined, stream: LogStream 
     redact: redactPaths,
     // streamWrite получает уже готовую строку JSON перед записью.
     // Здесь токен ловится везде: в адресе запроса, тексте и стеке ошибки, сообщении.
-    hooks: { streamWrite: maskBotTokens },
+    // logMethod: убирает ошибки базы из всех аргументов записи (log-database-errors.ts).
+    hooks: { logMethod: hideDatabaseErrors, streamWrite: maskBotTokens },
     // Тело запроса и ответа в журнал не пишется: о запросе только поля из serializeRequest,
     // об ответе (стандартный сериализатор Fastify) только код.
-    serializers: { req: serializeRequest },
+    // err: стандартный сериализатор pino, но без ошибок базы (Н-5), см. log-database-errors.ts.
+    serializers: { req: serializeRequest, err: serializeError },
   };
 
   // Приёмник не задан: pino пишет в stdout.

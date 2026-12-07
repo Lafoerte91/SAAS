@@ -1,0 +1,50 @@
+import type { FastifyInstance, FastifyRequest } from 'fastify';
+import { HttpError } from './http-error.ts';
+import { registerAuthRoutes, type AuthSettings } from './modules/auth/routes.ts';
+
+// Маршруты для кабинета под общим префиксом /api (ТЗ 4.1). /health остаётся без префикса.
+// Здесь же защита, общая для всех маршрутов /api:
+// - проверка заголовка Origin у изменяющих запросов (ТЗ 11, требование 16);
+// - Cache-Control: no-store: ответы с данными пользователя не сохраняются в кэше браузера и прокси.
+// CORS не включается: кабинет и API на одном адресе, чужим сайтам ответы читать не нужно.
+
+export type ApiSettings = AuthSettings & {
+  // Точный список значений Origin, с которых принимаются изменяющие запросы.
+  origins: string[];
+};
+
+// Методы, которые ничего не меняют. Остальные (POST, PUT, PATCH, DELETE и любые другие)
+// проверяются.
+const safeMethods = new Set(['GET', 'HEAD', 'OPTIONS']);
+
+// Изменяющий запрос без Origin или с чужим Origin: 403, ещё до разбора тела.
+// Почему и для входа и регистрации: иначе чужой сайт мог бы войти от имени посетителя
+// в аккаунт злоумышленника (подделка входа).
+// Сравнение точное, строкой: никаких «заканчивается на», поддоменов и других портов.
+function originGuard(origins: string[]) {
+  const allowed = new Set(origins);
+  return async (request: FastifyRequest) => {
+    if (safeMethods.has(request.method)) {
+      return;
+    }
+    const origin = request.headers.origin;
+    if (origin === undefined || !allowed.has(origin)) {
+      throw new HttpError(403, 'forbidden_origin');
+    }
+  };
+}
+
+export function registerApi(app: FastifyInstance, settings: ApiSettings): void {
+  // Плагин без fastify-plugin: хуки ниже действуют только на маршруты внутри /api.
+  app.register(
+    async (api) => {
+      api.addHook('onRequest', originGuard(settings.origins));
+      api.addHook('onSend', async (_request, reply, payload) => {
+        reply.header('cache-control', 'no-store');
+        return payload;
+      });
+      registerAuthRoutes(api, settings);
+    },
+    { prefix: '/api' },
+  );
+}
