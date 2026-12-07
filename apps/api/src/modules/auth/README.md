@@ -10,5 +10,6 @@
 - `password.ts`: хеш argon2id.
 - `rate-limiter.ts`: ограничение частоты в памяти процесса.
 - `mailer.ts`, `letters.ts`: отправка писем (пока заглушка в памяти) и их тексты.
+- `dev-letters.ts`: маршрут разработки `GET /api/dev/letters` (письма заглушки), только при `DEV_LETTERS=true` и не при `NODE_ENV=production` (TASK-020).
 
 Пользователи и членства читаются через функции модуля `accounts`.

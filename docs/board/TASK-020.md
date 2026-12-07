@@ -1,6 +1,6 @@
 # TASK-020. Экраны входа в кабинете
 
-- Статус: todo
+- Статус: done
 - Исполнитель: developer
 - Этап: 1
 - Раздел ТЗ: 6.1, 11, 14.1
@@ -35,3 +35,108 @@
 
 - Л-6: общий предел писем на весь сервер (сверх пределов по IP и почте), до подключения сервиса писем В-7. Тест.
 - Л-5 (по желанию): в `RateLimiter.forgive` уменьшать счётчик только если окно то же, в котором попытка учтена.
+
+### developer, 2026-12-07
+
+Сделано по критериям и заметкам главной сессии.
+
+Кабинет (`apps/cabinet`):
+- Экраны: `/register`, `/check-email` («письмо отправлено / прислать ещё раз»; почта из регистрации или входа хранится в памяти страницы, после обновления страницы поле почты), `/verify-email`, `/login`, `/forgot-password`, `/reset-password`; «Выйти» и переключатель аккаунта в шапке (`AppHeader.vue`).
+- Ссылки из писем: токен читается из части адреса после `#`, проверяется схемой `linkTokenSchema` и убирается из адреса до запроса (`src/link-token.ts`). Через `router.replace` (он вызывает `history.replaceState`): прямой `history.replaceState` разошёлся бы с маршрутизатором, и при следующем переходе vue-router записал бы адрес с токеном обратно в историю. Токен уходит в теле POST.
+- Закрытые страницы (`meta.requiresAuth`, пока только `/`): без сессии вход с `next`. Возврат после входа: `src/return-path.ts` (только своя закрытая страница через `router.resolve`; `//`, `\`, управляющие символы, полный адрес, `javascript:` дают `/`).
+- Переключение аккаунта: `POST /api/me/current-account`, затем `/`; счётчик `accountVersion` служит ключом `RouterView`, страница создаётся заново и грузит данные заново.
+- Тексты ошибок: `src/api/client.ts`, свои тексты по коду ошибки сервера, при неизвестном коде по коду ответа 401, 403, 429. `errorText()` для любой пойманной ошибки.
+- Сессия только в cookie; кто вошёл (`/api/me`) хранится в памяти (`src/session.ts`). Тест проверяет, что `localStorage`, `sessionStorage` пусты и `setItem` не вызывался.
+- Требование 13: `<meta name="referrer" content="no-referrer">` в `index.html`, заголовок `Referrer-Policy: no-referrer` у сервера разработки и предпросмотра Vite (`page-headers.ts`); тест: в `index.html`, `styles.css` и `.vue` нет ресурсов с других адресов.
+- Вёрстка: формы во всю ширину экрана, не шире 400px, шрифт полей 16px; шапка переносится на узком экране.
+- Страница разработки `/dev/letters`: только в `npm run dev:cabinet` (в сборке её нет: `import.meta.env.DEV`, проверено по `dist/`).
+
+Сервер (`apps/api`):
+- `GET /api/dev/letters` (`modules/auth/dev-letters.ts`): письма `MemoryMailer`, последние первыми. Настройка `DEV_LETTERS=true|false`, по умолчанию `false`; при `NODE_ENV=production` всегда выключен (`loadConfig`). Схема ответа `packages/shared/src/dev-letters.ts`.
+- `password.ts`: `prepareDummyHash()` вызывается при подключении маршрутов входа (запуск сервера), а не при первом входе (Л-3).
+- `routes.ts`: комментарий о расчёте argon2 внутри транзакции сброса пароля.
+- `loadConfig`: `CABINET_URL` без `DATABASE_URL` даёт ошибку настроек.
+- Л-6: общий предел писем на весь сервер, 200 в час (`mailOnServer`), проверяется вместе с пределами IP и почты (`takeAll`: отклонённый запрос не трогает ни один счётчик). Число пересмотреть при подключении сервиса писем (В-7).
+- Л-5: `RateLimiter.record` возвращает начало окна, `forgive(key, windowStart)` уменьшает счётчик только в том же окне.
+- С18-1 (`access.ts`) не делалось: задача этот файл не трогает.
+
+Изменённые файлы:
+- сервер: `apps/api/src/config.ts`, `apps/api/src/server.ts`, `apps/api/src/modules/auth/{routes,password,rate-limiter}.ts`, новый `apps/api/src/modules/auth/dev-letters.ts`, `apps/api/src/modules/auth/README.md`, `.env.example`;
+- общее: `packages/shared/src/dev-letters.ts` (новый), `packages/shared/src/index.ts`;
+- кабинет: `apps/cabinet/src/{App.vue,main.ts,router.ts,styles.css}`, `src/api/client.ts`, `src/components/AppHeader.vue`, `src/pages/LoginPage.vue`; новые `src/api/auth.ts`, `src/session.ts`, `src/return-path.ts`, `src/link-token.ts`, `src/pages/{Register,CheckEmail,VerifyEmail,ForgotPassword,ResetPassword,DevLetters}Page.vue`, `page-headers.ts`; `index.html`, `vite.config.ts`, `tsconfig.json`, `tsconfig.node.json`, `README.md`;
+- тесты: новые `apps/api/test/{dev-letters,dummy-hash}.test.ts`, `apps/cabinet/test/{auth-pages,auth-router,account-switcher,auth-errors,return-path,page-security}.test.ts`, `apps/cabinet/test/helpers/{fake-server,open-app}.ts`; изменены `apps/api/test/{auth-routes,auth-units,config-cabinet,config,tester-task-019}.test.ts` (DATABASE_URL рядом с CABINET_URL, `devLetters` в ожидаемых настройках, новая подпись `forgive`), `apps/cabinet/test/router.test.ts` (заглушка `/api/me`: `/` теперь закрытая страница).
+
+Как проверить (из `c:/Projects/SAAS`): `npm test`, `npm run lint`, `npm run build --workspace apps/cabinet`. Только эта задача: `npx vitest run --project cabinet` и `npx vitest run --project api apps/api/test/dev-letters.test.ts apps/api/test/dummy-hash.test.ts apps/api/test/config-cabinet.test.ts apps/api/test/auth-units.test.ts apps/api/test/auth-routes.test.ts`.
+
+Вручную: в `.env` `DATABASE_URL`, `CABINET_URL=http://localhost:5173` (ссылки писем ведут на Vite), `CABINET_ORIGINS=http://localhost:5173`, `DEV_LETTERS=true`; `docker compose up -d`, `npm run dev`, `npm run dev:cabinet`. Регистрация → `/dev/letters` → ссылку из письма в адресную строку → кабинет. Вид на телефоне: инструменты разработчика браузера, ширина 360px.
+
+Известные пределы:
+- Заголовок `Referrer-Policy` у кабинета на боевом сервере ставит тот, кто отдаёт сборку (TASK-026); до этого действует тег meta в `index.html`.
+- Сессия, истёкшая во время работы в кабинете, видна только при следующем запросе к серверу; общей обработки 401 «на вход» для будущих запросов кабинета пока нет (сейчас таких запросов нет, кроме `/api/me`).
+
+### главная сессия, 2026-12-07, решения по вопросам developer
+
+1. Предел 200 писем в час на сервер принят, пересмотреть при подключении В-7.
+2. Заголовок `Referrer-Policy` на боевом — в TASK-026, записано в плане README (кто отдаёт сборку кабинета), до этого meta-тег; в известные пределы.
+3. Общая обработка 401 «перейти на вход» — в TASK-021 (записано в плане README).
+
+### reviewer, 2026-12-07
+
+Вердикт: принято, статус `test`.
+
+Проверено по коду (не по заметкам):
+- Экраны: `/register`, `/check-email`, `/verify-email`, `/login`, `/forgot-password`, `/reset-password`, «Выйти» и переключатель аккаунта в шапке. Тексты ошибок свои (`client.ts`: по коду, затем по статусу 401/403/429, иначе общий), текст сервера и исключений на экран не попадает (`errorText`).
+- Токен из `#`: `link-token.ts` читает, проверяет `linkTokenSchema`, `router.replace` убирает его из адреса до POST; тест сверяет `window.location.href` в момент запроса и `history.state`. Обоснование `router.replace` вместо прямого `replaceState` верное.
+- `return-path.ts`: строка, одна `/` в начале, без `\` и управляющих символов, затем `router.resolve` и только `meta.requiresAuth`; `//`, `javascript:`, полный адрес, массив в `next` дают `/`. Тесты на каждый случай есть.
+- `/api/dev/letters`: `DEV_LETTERS` строго `true|false`, по умолчанию `false`, при `NODE_ENV=production` выключен в `loadConfig`; маршрут подключается только при `settings.devLetters`. Страница `/dev/letters` в сборке отсутствует (проверено поиском по `dist/`).
+- Л-6: `mailOnServer` 200/час через `takeAll`, отклонённый запрос не трогает счётчики; тест. Л-5: `record` возвращает начало окна, `forgive(key, windowStart)` сверяет окно; тест.
+- Л-3: `prepareDummyHash()` при подключении маршрутов, тест считает вызовы hash. Комментарий об argon2 в транзакции сброса есть. `CABINET_URL` без `DATABASE_URL` — `ConfigError`, тест.
+- Сессия: в `src` нет обращений к `localStorage`/`sessionStorage`; `session.ts` держит `/api/me` в памяти. Тест на пустые хранилища.
+- Требование 13: meta `no-referrer` в `index.html`, заголовок у dev/preview Vite, тест на отсутствие сторонних ресурсов.
+- Правки чужих тестов оправданы: `DATABASE_URL` рядом с `CABINET_URL` (новое правило конфигурации), `devLetters: false` в ожидаемых настройках, новая подпись `forgive`, заглушка `/api/me` в `router.test.ts` (`/` стал закрытым). Смысл проверок не ослаблен.
+- `npm test` (55 файлов, 1387 тестов), `npm run lint`, `npm run build --workspace apps/cabinet`: код выхода 0.
+
+Рекомендации (не блокируют):
+1. `apps/api/src/modules/auth/routes.ts:84` (`mailOnServer`) — общий предел писем означает, что ~200 запросов с ~10 адресов за час закрывают регистрацию и сброс пароля для всех на час. Это обратная сторона Л-6, решение принято главной сессией; стоит записать в известные пределы и пересмотреть вместе с В-7.
+2. `apps/api/src/modules/auth/routes.ts:189` — `[ipWindow = 0, emailWindow = 0]`: значения по умолчанию нужны только для типов; читалось бы проще, если бы `takeAll` для входа не использовался, а два `record` вызывались явно. Вкусовое, можно оставить.
+
+### tester, 2026-12-07
+
+Вердикт: зелёное, статус `security`. Код продукта не менялся.
+
+Прогоны (из `c:/Projects/SAAS`, код выхода самой команды):
+- до тестов tester: `npm test` 55 файлов, 1387 тестов, 0; `npm run lint` 0; `npm run build --workspace apps/cabinet` 0;
+- после: `npm test` 57 файлов, 1492 теста, 0; `npm run lint` 0; сборка кабинета 0.
+
+Добавлено:
+- `apps/cabinet/test/tester-task-020.test.ts` (86 тестов):
+  - `tokenFromHash`: пустой, `#`, `#token`, 42/44/10 000 символов, `+ / =`, `%00`, `%0A`, пробел, другое имя и регистр параметра: `null`;
+  - `/verify-email`: пустой, короткий, длинный, с разметкой токен: POST нет, адрес очищен; лишние параметры после `#` тоже убираются; ответ 500, 429, 502 не-JSON и нет связи: свой текст, токена нет в адресе, `history.state` и на странице; после ошибки переход и «назад»: адрес без токена;
+  - `/reset-password`: пустой и длинный токен: формы и POST нет; 500 при сохранении: токен в адрес и на страницу не возвращается; слишком длинный пароль: запроса нет;
+  - `safeReturnPath`: `%2F%2F`, `%5C`, `/\t/`, `\r`, `\0`, DEL, `%09`, юникод-слэши (U+FF0F, U+2215, U+2044), `/..//`, `/../`, `%2e%2e`, `/@`, `/javascript:`, `JAVASCRIPT:`, `data:`; все открытые страницы, в том числе `/login?next=/`; несуществующие `/dev/letters`, `/api/me`, `/health`; строка 100 000 символов. Страница входа с такими `next` и с `next` дважды: после входа `/`;
+  - переключение аккаунта: данные страницы прежнего аккаунта не остаются (новый ответ `/health` виден, до его прихода «Проверяем сервер…», прежний текст не показывается); в шапке новый аккаунт; сбой 401/429/500/ответ не по схеме/нет связи: свой текст, выбран прежний аккаунт, страница не перезагружается;
+  - выход: следующий переход на `/` снова спрашивает `/api/me` и ведёт на вход; почта из прежнего «не подтверждена» на `/check-email` не видна; хранилища браузера не тронуты.
+- `apps/api/test/tester-task-020.test.ts` (20 тестов):
+  - Л-5: граница окна (за 1 мс до конца предел действует, ровно в конце снят); `forgive` в последнюю мс окна снимает попытку, ровно на смене окна и с чужим `windowStart` (±1, NaN) не снимает; ключи раздельно; `record` в том же окне возвращает то же начало;
+  - `/api/dev/letters`: `server.ts` отдельным процессом: `NODE_ENV=production` + `DEV_LETTERS=true` → 404, `development` + `true` → 200, `development` без переменной → 404; приложение из настроек production: 404 на `/api/dev/letters`, `/`, `?all=1`, письма не отдаются; `DEV_LETTERS=' true'`, `'true '`, `on` → ошибка настроек; пустое значение → выключен;
+  - Л-6 (PGlite, часы через `Date.now`): 15 отклонённых по IP не тратят общий предел; 201-е письмо (регистрация с нового IP и почты) → 429, письма нет, пользователь не создан; IPv6 тоже 429; почти через час ещё 429, через час снова 200 и письмо уходит.
+
+Находок в коде нет. Пустое `DEV_LETTERS=` считается «не задано» (общее правило `loadConfig`), это ожидаемо. Общий предел писем закрывает регистрацию для всех (рекомендация reviewer 1) не проверялся как ошибка: известный предел.
+
+### security, 2026-12-07
+
+Вердикт: чисто, готово к приёмке. Статус остаётся `security`. Отчёт: `docs/security/TASK-020.md`.
+
+Проверено: токен из ссылки письма (фрагмент, очистка адреса до POST, не выводится и не хранится), `next` (`return-path.ts`, только `router.resolve` на закрытую страницу), XSS (нет `v-html`/`innerHTML`, тексты ошибок свои), Origin для новых POST, `/api/dev/letters` (не подключается при `NODE_ENV=production`, `no-store`, страницы нет в `dist/`), общий предел писем и `forgive(key, windowStart)`, сессия только в cookie, сброс данных при переключении и выходе, сторонние ресурсы и meta `no-referrer` в сборке, `npm audit --omit=dev` 0.
+
+Находок «средний» и выше нет. Низкие, в известные пределы:
+- Л-1: подложенная ссылка подтверждения или сброса из письма злоумышленника открывает жертве сессию его аккаунта (подделка входа); нужен обман, почта видна в шапке.
+- Л-2: `GET /api/dev/letters` на машине разработчика читается через подмену DNS (нет проверки `Host`); только при `DEV_LETTERS=true`, данные тестовые.
+
+На заметку: в TASK-026 явно задать `NODE_ENV=production` и не задавать `DEV_LETTERS`.
+
+### главная сессия, 2026-12-07, приёмка
+
+- Принято, статус `done`. Путь: reviewer, tester, security (чисто). Перед коммитом проверено: `npm test` 57 файлов, 1492 теста, `npm run lint` — код 0.
+- В известные пределы: рекомендация reviewer 1 (общий предел 200 писем/час может закрыть регистрацию и сброс для всех на час, пересмотреть с В-7); security Л-1 (подделка входа через свою ссылку из письма; позже — кнопка подтверждения, если уже вошёл другой пользователь); Л-2 (`/api/dev/letters` без проверки `Host`, только машина разработчика).
+- В TASK-026: `NODE_ENV=production`, `DEV_LETTERS` не задавать (записано в плане README).

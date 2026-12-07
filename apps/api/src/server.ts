@@ -37,11 +37,14 @@ async function connectDatabaseIfConfigured(app: FastifyInstance, config: Config)
 
 // Маршруты кабинета (/api) подключаются, только если задан CABINET_URL.
 // Письма пока уходят в заглушку в памяти: настоящий сервис писем появится после ответа на В-7.
+// DEV_LETTERS=true (не на боевом сервере): письма заглушки видны по GET /api/dev/letters.
 function cabinetOptions(config: Config): { cabinet?: ApiSettings } {
   if (config.cabinet === undefined) {
     return {};
   }
-  return { cabinet: { ...config.cabinet, mailer: new MemoryMailer() } };
+  const mailer = new MemoryMailer();
+  const devLetters = config.devLetters ? { devLetters: mailer } : {};
+  return { cabinet: { ...config.cabinet, mailer, ...devLetters } };
 }
 
 const config = readConfigOrExit();

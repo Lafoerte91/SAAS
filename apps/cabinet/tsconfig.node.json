@@ -5,6 +5,7 @@
     "vite.config.ts",
     "vitest.config.ts",
     "dev-api-url.ts",
+    "page-headers.ts",
     "test/eslint-rules.test.ts",
     "test/tester-task-013-eslint.test.ts"
   ]

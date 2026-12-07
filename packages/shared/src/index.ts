@@ -17,3 +17,4 @@ export {
   switchAccountRequestSchema,
   type MeResponse,
 } from './auth.ts';
+export { devLettersResponseSchema, type DevLettersResponse } from './dev-letters.ts';

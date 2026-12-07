@@ -28,3 +28,59 @@ h1 {
 a {
   color: #2563eb;
 }
+
+/* Формы входа. Ширина по экрану, но не шире 400px: на телефоне поля во всю ширину. */
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  max-width: 400px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* 16px в полях: при меньшем шрифте Safari на iPhone увеличивает страницу при вводе. */
+.field input {
+  width: 100%;
+  padding: 8px 10px;
+  font-size: 16px;
+  border: 1px solid #9ca3af;
+  border-radius: 6px;
+}
+
+.button {
+  align-self: flex-start;
+  padding: 8px 16px;
+  font-size: 16px;
+  color: #fff;
+  background: #2563eb;
+  border: none;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.error {
+  margin: 0;
+  color: #b91c1c;
+}
+
+.info {
+  margin: 0;
+  color: #15803d;
+}
+
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}

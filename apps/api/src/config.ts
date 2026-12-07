@@ -187,6 +187,9 @@ const envSchema = z.object({
   CABINET_ORIGINS: originListSchema,
   // Название сервиса в письмах. Пока владелец не выбрал название (ТЗ 14.1), общее слово.
   SERVICE_NAME: z.string().trim().min(1).max(100).default('Сервис'),
+  // Маршрут разработки «последние письма» (TASK-020). Только точные значения true и false.
+  DEV_LETTERS: z.enum(['true', 'false']).default('false'),
+  NODE_ENV: z.string().optional(),
 });
 
 // Настройки кабинета для входа (TASK-019).
@@ -208,6 +211,8 @@ export type Config = {
   database?: DatabaseSettings;
   // Нет поля: CABINET_URL не задан, маршруты кабинета (/api) не подключаются.
   cabinet?: CabinetSettings;
+  // Подключать маршрут разработки GET /api/dev/letters. Всегда false при NODE_ENV=production.
+  devLetters: boolean;
 };
 
 // Отдельный класс ошибки: по нему server.ts отличает неверные настройки от прочих сбоев.
@@ -234,12 +239,22 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     );
     throw new ConfigError(`Неверные настройки сервера:\n${problems.join('\n')}`);
   }
+  // Маршруты кабинета без базы отвечали бы 500 на каждый запрос: такое сочетание
+  // скорее опечатка в .env, чем намерение. Лучше не запуститься и сказать об этом.
+  if (result.data.CABINET_URL !== undefined && result.data.DATABASE_URL === undefined) {
+    throw new ConfigError(
+      'Неверные настройки сервера:\n  CABINET_URL: задан без DATABASE_URL, маршрутам кабинета нужна база',
+    );
+  }
 
   const config: Config = {
     host: result.data.HOST,
     port: result.data.PORT,
     logLevel: result.data.LOG_LEVEL,
     trustProxy: result.data.TRUST_PROXY,
+    // Почему проверка здесь: письма в заглушке содержат ссылки с токенами входа.
+    // На боевом сервере маршрут не подключается, даже если DEV_LETTERS=true забыли убрать.
+    devLetters: result.data.DEV_LETTERS === 'true' && result.data.NODE_ENV !== 'production',
   };
   if (result.data.DATABASE_URL !== undefined) {
     config.database = result.data.DATABASE_URL;

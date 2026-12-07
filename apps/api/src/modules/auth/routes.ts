@@ -31,8 +31,9 @@ import {
   verifyEmailLetter,
   type LetterSettings,
 } from './letters.ts';
-import type { Letter, Mailer } from './mailer.ts';
-import { hashPassword, verifyPassword } from './password.ts';
+import { registerDevLettersRoute } from './dev-letters.ts';
+import type { Letter, Mailer, MemoryMailer } from './mailer.ts';
+import { hashPassword, prepareDummyHash, verifyPassword } from './password.ts';
 import { RateLimiter, rateLimitKeyOfIp } from './rate-limiter.ts';
 import {
   clearedSessionCookie,
@@ -50,7 +51,12 @@ import {
 // Письма отправляются только после успешного конца транзакции, не из работы withAccount /
 // withoutAccount (требование 21): иначе письмо ушло бы по отменённой регистрации.
 
-export type AuthSettings = LetterSettings & { mailer: Mailer };
+export type AuthSettings = LetterSettings & {
+  mailer: Mailer;
+  // Задан: маршрут разработки GET /api/dev/letters показывает письма этой заглушки.
+  // server.ts задаёт его только при DEV_LETTERS=true и не при NODE_ENV=production.
+  devLetters?: MemoryMailer;
+};
 
 // Тела запросов входа маленькие. Предел 4 КБ: большое тело (например, массив на 1 МБ)
 // отклоняется до разбора JSON и проверки схемой (правило 5 docs/security/TASK-016.md).
@@ -63,6 +69,10 @@ const MINUTE = 60_000;
 
 // Пределы частоты (ТЗ 6.1, требование 15). Вход: считаются неудачи, раздельно по IP и по почте.
 // Письма (регистрация, повтор письма, сброс пароля): считается каждый запрос.
+// Кроме пределов по IP и почте, общий предел писем на весь сервер (Л-6, TASK-019): тысячи
+// подсетей IPv6 у одного человека иначе дали бы рассылку писем сервиса на чужие адреса.
+// 200 в час с запасом выше ожидаемого числа регистраций первой версии; пересмотреть
+// при подключении сервиса писем (В-7) по его пределам.
 // IP берётся из request.ip: заголовку X-Forwarded-For Fastify верит только для TRUST_PROXY.
 // Ключ IP: адрес IPv4 или подсеть IPv6 /64 (rateLimitKeyOfIp).
 function createLimiters() {
@@ -71,6 +81,7 @@ function createLimiters() {
     loginByEmail: new RateLimiter({ limit: 5, windowMs: 15 * MINUTE }),
     mailByIp: new RateLimiter({ limit: 20, windowMs: 60 * MINUTE }),
     mailByEmail: new RateLimiter({ limit: 5, windowMs: 60 * MINUTE }),
+    mailOnServer: new RateLimiter({ limit: 200, windowMs: 60 * MINUTE }),
   };
 }
 
@@ -80,8 +91,13 @@ const tooManyRequests = () => new HttpError(429, 'too_many_requests');
 const invalidToken = () => new HttpError(400, 'invalid_token');
 const forbidden = () => new HttpError(403, 'forbidden');
 
+// Один ключ на весь сервер для общего предела писем.
+const WHOLE_SERVER = 'server';
+
 export function registerAuthRoutes(api: FastifyInstance, settings: AuthSettings): void {
   const ctx: AuthContext = { settings, limits: createLimiters() };
+  // Фиктивный хеш для входа считается сразу при запуске, а не при первом входе (Л-3).
+  prepareDummyHash();
 
   api.post('/auth/register', routeOptions, (request) => register(ctx, request));
   api.post('/auth/verify-email', routeOptions, (request, reply) => verifyEmail(request, reply));
@@ -96,6 +112,9 @@ export function registerAuthRoutes(api: FastifyInstance, settings: AuthSettings)
   api.post('/auth/reset-password', routeOptions, (request, reply) => resetPassword(request, reply));
   api.get('/me', async (request) => readMe(await readCurrentSession(request)));
   api.post('/me/current-account', routeOptions, (request) => switchAccount(request));
+  if (settings.devLetters !== undefined) {
+    registerDevLettersRoute(api, settings.devLetters);
+  }
 }
 
 // Регистрация. Ответ всегда «письмо отправлено», в том числе если почта занята.
@@ -166,14 +185,18 @@ async function login(ctx: AuthContext, request: FastifyRequest, reply: FastifyRe
   // Попытка занимает место в обоих счётчиках сразу, до первого await (Н-1, TASK-019).
   // Почему не после проверки пароля: одновременные запросы, пришедшие, пока первый считает
   // хеш, увидели бы пустой счётчик и прошли все. Удачный вход попытку возвращает.
-  takeBoth(loginByIp, ipKey, loginByEmail, body.email);
+  // «= 0» только для проверки типов: takeAll возвращает по началу окна на каждый счётчик.
+  const [ipWindow = 0, emailWindow = 0] = takeAll([
+    [loginByIp, ipKey],
+    [loginByEmail, body.email],
+  ]);
   const user = await findLoginCandidate(body.email);
   const passwordMatches = await verifyPassword(user?.passwordHash, body.password);
   if (user === undefined || !passwordMatches) {
     throw new HttpError(401, 'invalid_credentials');
   }
-  loginByIp.forgive(ipKey);
-  loginByEmail.forgive(body.email);
+  loginByIp.forgive(ipKey, ipWindow);
+  loginByEmail.forgive(body.email, emailWindow);
   if (!user.emailVerified) {
     throw new HttpError(403, 'email_not_verified');
   }
@@ -214,6 +237,11 @@ async function resetPassword(request: FastifyRequest, reply: FastifyReply) {
       return undefined;
     }
     // Хеш считается после проверки ссылки: на выдуманные токены сервер не тратит argon2.
+    // Цена: в отличие от регистрации, argon2 считается внутри транзакции, и соединение
+    // с базой занято на это время (десятки миллисекунд). Принято: дойти сюда можно только
+    // с настоящей ссылкой из письма, а гашение ссылки, пароль и удаление сессий должны
+    // быть одной транзакцией (требование 6). Вынести хеш до транзакции значило бы считать
+    // его и для выдуманных токенов.
     await setPasswordHash(tx, owner, await hashPassword(body.password));
     // Ссылка пришла на эту почту, значит, почта подтверждена: иначе после сброса
     // человек получил бы сессию, с которой кабинет всё равно закрыт.
@@ -277,22 +305,27 @@ async function startSession(request: FastifyRequest, reply: FastifyReply, userId
   reply.header('set-cookie', sessionCookie(sessionId));
 }
 
-// Предел писем: и по IP, и по почте.
+// Предел писем: по IP, по почте и общий на весь сервер.
 function allowLetter(ctx: AuthContext, ip: string, email: string): void {
-  takeBoth(ctx.limits.mailByIp, rateLimitKeyOfIp(ip), ctx.limits.mailByEmail, email);
+  const { mailByIp, mailByEmail, mailOnServer } = ctx.limits;
+  takeAll([
+    [mailByIp, rateLimitKeyOfIp(ip)],
+    [mailByEmail, email],
+    [mailOnServer, WHOLE_SERVER],
+  ]);
 }
 
-// Учесть событие сразу в счётчике IP и счётчике почты или ответить 429.
-// Сначала проверяются оба, и только потом считаются: отклонённый запрос не трогает ни один
+// Учесть событие сразу во всех счётчиках или ответить 429. Возвращает начала окон,
+// в которых событие учтено (по порядку счётчиков), для forgive.
+// Сначала проверяются все, и только потом считаются: отклонённый запрос не трогает ни один
 // счётчик (Н-2, TASK-019). Иначе запросы, уже отклонённые по IP, добавляли бы ключи почты,
 // и один IP заполнил бы словарь, вытесняя чужие счётчики.
 // Проверка и запись идут без await между ними, поэтому одновременные запросы их не делят.
-function takeBoth(byIp: RateLimiter, ipKey: string, byEmail: RateLimiter, email: string): void {
-  if (byIp.isLimited(ipKey) || byEmail.isLimited(email)) {
+function takeAll(counters: [RateLimiter, string][]): number[] {
+  if (counters.some(([limiter, key]) => limiter.isLimited(key))) {
     throw tooManyRequests();
   }
-  byIp.record(ipKey);
-  byEmail.record(email);
+  return counters.map(([limiter, key]) => limiter.record(key));
 }
 
 // Сбой отправки не меняет ответ: иначе по ответу было бы видно, отправлялось ли письмо.

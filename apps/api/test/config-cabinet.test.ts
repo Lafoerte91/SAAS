@@ -4,13 +4,18 @@ import { ConfigError, loadConfig } from '../src/config.ts';
 // TASK-019: настройки кабинета для входа: адрес кабинета (ссылки в письмах),
 // список адресов для проверки Origin, название сервиса в письмах.
 
+// Маршруты кабинета без базы не работают, поэтому CABINET_URL задаётся вместе с DATABASE_URL.
+const withDatabase = { DATABASE_URL: 'postgres://saas_app:pw@127.0.0.1:5432/saas' };
+
 describe('loadConfig: CABINET_URL, CABINET_ORIGINS, SERVICE_NAME', () => {
   it('CABINET_URL не задан: настроек кабинета нет, маршруты входа не подключаются', () => {
     expect(loadConfig({}).cabinet).toBeUndefined();
   });
 
   it('CABINET_URL задан: адрес без / на конце, Origin по умолчанию он же, название по умолчанию', () => {
-    expect(loadConfig({ CABINET_URL: 'https://app.example.test/' }).cabinet).toEqual({
+    expect(
+      loadConfig({ ...withDatabase, CABINET_URL: 'https://app.example.test/' }).cabinet,
+    ).toEqual({
       url: 'https://app.example.test',
       origins: ['https://app.example.test'],
       serviceName: 'Сервис',
@@ -19,6 +24,7 @@ describe('loadConfig: CABINET_URL, CABINET_ORIGINS, SERVICE_NAME', () => {
 
   it('CABINET_ORIGINS: точный список адресов через запятую', () => {
     const config = loadConfig({
+      ...withDatabase,
       CABINET_URL: 'https://app.example.test',
       CABINET_ORIGINS: 'https://app.example.test, http://localhost:5173',
       SERVICE_NAME: '  Мой сервис ',
@@ -39,10 +45,10 @@ describe('loadConfig: CABINET_URL, CABINET_ORIGINS, SERVICE_NAME', () => {
     'https://app.example.test/?x=1',
     'https://app.example.test/#x',
   ])('CABINET_URL %s: ошибка с именем переменной, без значения', (value) => {
-    expect(() => loadConfig({ CABINET_URL: value })).toThrow(ConfigError);
-    expect(() => loadConfig({ CABINET_URL: value })).toThrow(/CABINET_URL/);
+    expect(() => loadConfig({ ...withDatabase, CABINET_URL: value })).toThrow(ConfigError);
+    expect(() => loadConfig({ ...withDatabase, CABINET_URL: value })).toThrow(/CABINET_URL/);
     try {
-      loadConfig({ CABINET_URL: value });
+      loadConfig({ ...withDatabase, CABINET_URL: value });
     } catch (error) {
       expect(String(error)).not.toContain(value);
     }
@@ -50,13 +56,29 @@ describe('loadConfig: CABINET_URL, CABINET_ORIGINS, SERVICE_NAME', () => {
 
   it('CABINET_ORIGINS с адресом не того вида: ошибка с именем переменной', () => {
     expect(() =>
-      loadConfig({ CABINET_URL: 'https://app.example.test', CABINET_ORIGINS: 'https://a.test/x' }),
+      loadConfig({
+        ...withDatabase,
+        CABINET_URL: 'https://app.example.test',
+        CABINET_ORIGINS: 'https://a.test/x',
+      }),
     ).toThrow(/CABINET_ORIGINS/);
   });
 
   it('SERVICE_NAME длиннее 100 символов: ошибка', () => {
     expect(() =>
-      loadConfig({ CABINET_URL: 'https://app.example.test', SERVICE_NAME: 'я'.repeat(101) }),
+      loadConfig({
+        ...withDatabase,
+        CABINET_URL: 'https://app.example.test',
+        SERVICE_NAME: 'я'.repeat(101),
+      }),
     ).toThrow(/SERVICE_NAME/);
+  });
+
+  // TASK-020 (рекомендация reviewer TASK-019): без базы маршруты /api ответили бы 500.
+  it('CABINET_URL без DATABASE_URL: ошибка с именами обеих переменных', () => {
+    expect(() => loadConfig({ CABINET_URL: 'https://app.example.test' })).toThrow(ConfigError);
+    expect(() => loadConfig({ CABINET_URL: 'https://app.example.test' })).toThrow(
+      /CABINET_URL.*DATABASE_URL/,
+    );
   });
 });

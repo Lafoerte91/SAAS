@@ -3,6 +3,7 @@ import { flushPromises, mount } from '@vue/test-utils';
 import { createMemoryHistory } from 'vue-router';
 import App from '../src/App.vue';
 import { createAppRouter } from '../src/router.ts';
+import { ACCOUNT_A, meWith } from './helpers/fake-server.ts';
 
 // Открывает приложение на заданном адресе. История в памяти, а не в адресной строке:
 // так тест не зависит от браузера.
@@ -17,9 +18,14 @@ async function openAt(path: string) {
 
 beforeEach(() => {
   // Страница «Кабинет» спрашивает сервер; в тестах маршрутов ответ не важен.
+  // /api/me (TASK-020): вошедший пользователь, иначе закрытая страница «Кабинет» ведёт на вход.
   vi.stubGlobal(
     'fetch',
-    vi.fn(async () => new Response('{"status":"ok"}', { status: 200 })),
+    vi.fn(async (path: string) =>
+      path === '/api/me'
+        ? new Response(JSON.stringify(meWith(ACCOUNT_A)), { status: 200 })
+        : new Response('{"status":"ok"}', { status: 200 }),
+    ),
   );
 });
 

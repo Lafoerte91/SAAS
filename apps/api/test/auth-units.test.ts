@@ -125,9 +125,9 @@ describe('ограничение частоты', () => {
 
   it('forgive: возвращает учтённое событие (удачный вход не считается неудачей)', () => {
     const limiter = new RateLimiter({ limit: 1, windowMs: 1000 });
-    limiter.record('k');
+    const windowStart = limiter.record('k');
 
-    limiter.forgive('k');
+    limiter.forgive('k', windowStart);
 
     expect(limiter.isLimited('k')).toBe(false);
   });
@@ -135,9 +135,24 @@ describe('ограничение частоты', () => {
   it('forgive без записи ничего не делает', () => {
     const limiter = new RateLimiter({ limit: 1, windowMs: 1000 });
 
-    limiter.forgive('k');
+    limiter.forgive('k', Date.now());
 
     expect(limiter.size()).toBe(0);
+  });
+
+  // Л-5 (docs/security/TASK-019.md): попытка, учтённая в прошлом окне, не снимает неудачу
+  // нового окна.
+  it('forgive с началом прошлого окна не трогает счётчик нового окна', () => {
+    const time = clock();
+    const limiter = new RateLimiter({ limit: 1, windowMs: 1000 }, time.now);
+    const oldWindow = limiter.record('k');
+    time.advance(1000);
+    const newWindow = limiter.record('k');
+
+    limiter.forgive('k', oldWindow);
+
+    expect(newWindow).not.toBe(oldWindow);
+    expect(limiter.isLimited('k')).toBe(true);
   });
 
   // Н-2 (docs/security/TASK-019.md): при полном словаре вставка не перебирает все записи.

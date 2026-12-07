@@ -49,21 +49,26 @@ export class RateLimiter {
     return counter !== undefined && counter.count >= this.#limit;
   }
 
-  // Учесть событие без проверки. Для входа: считаются только неудачи.
-  record(key: string): void {
+  // Учесть событие без проверки. Возвращает начало окна, в котором событие учтено:
+  // его передают в forgive.
+  record(key: string): number {
     const counter = this.#current(key);
     if (counter !== undefined) {
       counter.count += 1;
-      return;
+      return counter.windowStart;
     }
     this.#makeRoom();
-    this.#counters.set(key, { count: 1, windowStart: this.#now() });
+    const windowStart = this.#now();
+    this.#counters.set(key, { count: 1, windowStart });
+    return windowStart;
   }
 
   // Вернуть учтённое событие: попытка входа оказалась удачной (Н-1, TASK-019).
-  forgive(key: string): void {
+  // windowStart: что вернул record. Окно сменилось: ничего не делаем (Л-5, TASK-019),
+  // иначе попытка из прошлого окна сняла бы неудачу нового.
+  forgive(key: string, windowStart: number): void {
     const counter = this.#current(key);
-    if (counter !== undefined && counter.count > 0) {
+    if (counter !== undefined && counter.windowStart === windowStart && counter.count > 0) {
       counter.count -= 1;
     }
   }

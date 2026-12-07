@@ -733,6 +733,32 @@ describe('ограничение частоты писем и регистрац
     expect(codes[20]).toBe(429);
     expect(register21.statusCode).toBe(429);
   });
+
+  // Л-6 (docs/security/TASK-019.md): общий предел писем на весь сервер, сверх пределов
+  // по IP и почте. Каждый запрос с новой почты и не больше 10 с одного IP: те пределы не мешают.
+  it('больше 200 запросов писем за час на весь сервер: 429 с любого IP и почты', async () => {
+    const test = newApp();
+    const codes: number[] = [];
+    for (let attempt = 0; attempt < 200; attempt += 1) {
+      const ip = `10.5.${Math.floor(attempt / 10)}.1`;
+      const response = await post(
+        test.app,
+        '/api/auth/request-password-reset',
+        { email: newEmail() },
+        { ip },
+      );
+      codes.push(response.statusCode);
+    }
+    const over = await post(
+      test.app,
+      '/api/auth/resend-verification',
+      { email: newEmail() },
+      { ip: '10.6.0.1' },
+    );
+
+    expect(codes.every((code) => code === 200)).toBe(true);
+    expect(over.statusCode).toBe(429);
+  });
 });
 
 describe('POST /api/auth/logout', () => {

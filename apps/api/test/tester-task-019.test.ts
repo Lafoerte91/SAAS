@@ -883,9 +883,9 @@ describe('tester: счётчик частоты, круг 2', () => {
 
   it('forgive не уводит счётчик в минус: лишние прощения не дают лишних попыток', () => {
     const limiter = new RateLimiter({ limit: 2, windowMs: 1000 });
-    limiter.record('k');
+    const windowStart = limiter.record('k');
     for (let index = 0; index < 5; index += 1) {
-      limiter.forgive('k');
+      limiter.forgive('k', windowStart);
     }
 
     expect(limiter.take('k')).toBe(true);
@@ -896,10 +896,10 @@ describe('tester: счётчик частоты, круг 2', () => {
   it('forgive по истёкшему окну ничего не делает, новое окно считается с нуля', () => {
     const time = manualClock();
     const limiter = new RateLimiter({ limit: 1, windowMs: 1000 }, time.now);
-    limiter.record('k');
+    const windowStart = limiter.record('k');
     time.advance(1000);
 
-    limiter.forgive('k');
+    limiter.forgive('k', windowStart);
 
     expect(limiter.take('k')).toBe(true);
     expect(limiter.take('k')).toBe(false);

@@ -1,12 +1,15 @@
 <script setup lang="ts">
 import { RouterView } from 'vue-router';
 import AppHeader from './components/AppHeader.vue';
+import { session } from './session.ts';
 </script>
 
 <template>
   <AppHeader />
   <main class="content">
-    <RouterView />
+    <!-- Ключ меняется при переключении аккаунта: страница создаётся заново
+         и не показывает данные прежнего аккаунта. -->
+    <RouterView :key="session.accountVersion" />
   </main>
 </template>
 

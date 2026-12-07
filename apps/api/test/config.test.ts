@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ConfigError, loadConfig } from '../src/config.ts';
 
 // Значения по умолчанию для настроек, которые здесь не проверяются.
-const defaults = { logLevel: 'info', trustProxy: [] };
+const defaults = { logLevel: 'info', trustProxy: [], devLetters: false };
 
 describe('loadConfig', () => {
   it('берёт значения по умолчанию, если переменные не заданы', () => {

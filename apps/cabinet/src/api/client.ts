@@ -18,6 +18,22 @@ const messagesByCode: Record<string, string> = {
   bad_request: 'Сервер не принял запрос. Обновите страницу и попробуйте ещё раз.',
   validation_error: 'Проверьте введённые данные.',
   not_found: 'Не найдено.',
+  // Коды маршрутов входа (TASK-019, apps/api/src/modules/auth/routes.ts).
+  invalid_credentials: 'Неверная почта или пароль.',
+  email_not_verified:
+    'Почта не подтверждена. Откройте ссылку из письма или запросите новое письмо.',
+  invalid_token: 'Ссылка недействительна или устарела. Запросите новую.',
+  unauthorized: 'Войдите в кабинет.',
+  forbidden: 'Нет доступа.',
+  forbidden_origin: 'Сервер отклонил запрос. Обновите страницу и попробуйте ещё раз.',
+  too_many_requests: 'Слишком много попыток. Подождите немного и попробуйте снова.',
+};
+
+// Код ошибки неизвестен или тела нет (например, ответ прокси): текст по коду ответа HTTP.
+const messagesByStatus: Record<number, string> = {
+  401: 'Войдите в кабинет.',
+  403: 'Нет доступа.',
+  429: 'Слишком много попыток. Подождите немного и попробуйте снова.',
 };
 
 const genericMessage = 'Что-то пошло не так. Попробуйте позже.';
@@ -157,11 +173,16 @@ async function readJson(response: Response): Promise<unknown> {
 
 function serverError(status: number, body: unknown): ApiError {
   const parsed = errorBodySchema.safeParse(body);
-  if (!parsed.success) {
-    return new ApiError('server', genericMessage, status, null);
-  }
-  const code = parsed.data.error;
+  const code = parsed.success ? parsed.data.error : null;
   // Object.hasOwn: код вроде "toString" не должен найти свойство прототипа объекта.
-  const message = Object.hasOwn(messagesByCode, code) ? messagesByCode[code] : undefined;
-  return new ApiError('server', message ?? genericMessage, status, code);
+  const byCode =
+    code !== null && Object.hasOwn(messagesByCode, code) ? messagesByCode[code] : undefined;
+  const byStatus = Object.hasOwn(messagesByStatus, status) ? messagesByStatus[status] : undefined;
+  return new ApiError('server', byCode ?? byStatus ?? genericMessage, status, code);
+}
+
+// Текст для экрана по любой пойманной ошибке. ApiError: наш текст. Остальное (ошибка в коде
+// кабинета): общий текст, а не текст исключения: в нём могут быть подробности для программиста.
+export function errorText(error: unknown): string {
+  return error instanceof ApiError ? error.message : genericMessage;
 }
