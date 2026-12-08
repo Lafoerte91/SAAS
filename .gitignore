@@ -4,3 +4,7 @@
 node_modules/
 dist/
 coverage/
+
+# Отчёты сквозных тестов виджета (Playwright).
+test-results/
+playwright-report/

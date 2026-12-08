@@ -1,0 +1,9 @@
+{
+  // Настройки сборки, проверка размера и сквозные тесты: выполняются в Node.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // Сквозные тесты передают функции в браузер (page.evaluate): им нужны типы DOM.
+    "lib": ["ES2023", "DOM", "DOM.Iterable"]
+  },
+  "include": ["vite.config.ts", "vitest.config.ts", "playwright.config.ts", "scripts", "e2e"]
+}

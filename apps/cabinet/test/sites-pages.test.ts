@@ -237,6 +237,9 @@ describe('страница сайта: код для вставки и инст�
     for (const part of ['HTML', 'Tilda', 'WordPress', '1С-Битрикс', 'JavaScript-событие']) {
       expect(text).toContain(part);
     }
+    // TASK-023: пункты меню по официальной справке Tilda и переводу WordPress.
+    expect(text).toContain('«HTML-код для вставки внутрь head»');
+    expect(text).toContain('«Редактор тем»');
     for (const goal of [
       'bh_widget_open',
       'bh_click_telegram',

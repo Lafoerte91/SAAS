@@ -119,3 +119,41 @@ describe('ответы', () => {
     expect(createVisitResponseSchema.safeParse({ code: 'short' }).success).toBe(false);
   });
 });
+
+// TASK-023: имя бота у мессенджера. Поле необязательное: ответ без него остаётся верным.
+describe('имя бота в настройках', () => {
+  const withMessengers = (messengers: unknown) =>
+    widgetPublicSettingsResponseSchema.safeParse({
+      settings: defaultWidgetSettings,
+      metrikaCounterId: null,
+      messengers,
+    });
+
+  it('имя бота принимается и возвращается', () => {
+    const parsed = withMessengers([{ platform: 'telegram', username: 'Shop_Help_bot' }]);
+    expect(parsed.success && parsed.data.messengers).toEqual([
+      { platform: 'telegram', username: 'Shop_Help_bot' },
+    ]);
+  });
+
+  it('без имени бота ответ верный (старый вид ответа сервера)', () => {
+    expect(withMessengers([{ platform: 'telegram' }]).success).toBe(true);
+  });
+
+  it('имя бота только 5-32 латинских букв, цифр и _: оно попадает в адрес t.me', () => {
+    for (const username of [
+      'abcd',
+      'a'.repeat(33),
+      'bad name_bot',
+      'shop/bot',
+      'shop?bot',
+      'шоп_bot',
+      '',
+      'shop-bot',
+      12345,
+    ]) {
+      expect(withMessengers([{ platform: 'telegram', username }]).success).toBe(false);
+    }
+    expect(withMessengers([{ platform: 'telegram', username: 'a'.repeat(32) }]).success).toBe(true);
+  });
+});

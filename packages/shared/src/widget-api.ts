@@ -68,15 +68,26 @@ export type VisitInput = z.output<typeof createVisitRequestSchema>;
 // можно будет добавить новым полем, не ломая скрипты, которые уже стоят на сайтах.
 export const createVisitResponseSchema = z.object({ code: visitCodeSchema });
 
+// Имя бота Telegram: 5-32 латинских букв, цифр и _ (https://core.telegram.org/bots/features,
+// раздел про имя бота у BotFather). Строгая форма важна: имя попадает в адрес ссылки на бота.
+export const botUsernameSchema = z.string().regex(/^[A-Za-z0-9_]{5,32}$/);
+
 // Ответ с настройками для скрипта. Только то, что нужно странице: настройки виджета,
 // номер счётчика Метрики (для целей со страницы, ТЗ 7.4; он и так виден в коде сайта)
 // и подключённые мессенджеры. Номеров сайта и аккаунта здесь нет.
 // messengers: объекты, а не строки, чтобы TASK-024 добавил поля без смены формы.
 // До TASK-024 (боты) список пустой.
+// username: имя бота для ссылки https://t.me/<имя>?start=<код> (TASK-023). Необязательное:
+// ответ без него остаётся верным, скрипт показывает мессенджер только с именем бота.
 export const widgetPublicSettingsResponseSchema = z.object({
   settings: widgetSettingsSchema,
   metrikaCounterId: z.string().nullable(),
-  messengers: z.array(z.object({ platform: z.enum(messengerPlatforms) })),
+  messengers: z.array(
+    z.object({
+      platform: z.enum(messengerPlatforms),
+      username: botUsernameSchema.optional(),
+    }),
+  ),
 });
 
 export type WidgetPublicSettingsResponse = z.infer<typeof widgetPublicSettingsResponseSchema>;

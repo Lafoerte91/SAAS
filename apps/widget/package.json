@@ -3,5 +3,16 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
-  "description": "Скрипт виджета для сайтов клиентов"
+  "description": "Скрипт виджета для сайтов клиентов",
+  "scripts": {
+    "build": "vite build && tsx scripts/check-size.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.node.json",
+    "test:e2e": "npm run build && playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "@saas/shared": "0.0.0",
+    "happy-dom": "21.0.4",
+    "vite": "8.4.0"
+  }
 }

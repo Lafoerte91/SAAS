@@ -209,7 +209,15 @@ const causeInsideWorkSelectors = [
 
 export default defineConfig([
   // spikes/ это одноразовый код этапа 0, в продукт не идёт и не проверяется.
-  globalIgnores(['**/node_modules/', '**/dist/', '**/coverage/', 'spikes/']),
+  // test-results/ и playwright-report/: отчёты сквозных тестов виджета (Playwright).
+  globalIgnores([
+    '**/node_modules/',
+    '**/dist/',
+    '**/coverage/',
+    '**/test-results/',
+    '**/playwright-report/',
+    'spikes/',
+  ]),
   js.configs.recommended,
   tseslint.configs.recommended,
   // Правила для файлов .vue (кабинет).
@@ -308,8 +316,14 @@ export default defineConfig([
     },
   },
   {
-    // Код кабинета работает в браузере.
-    files: ['apps/cabinet/src/**/*.{ts,vue}', 'apps/cabinet/test/**/*.ts'],
+    // Код кабинета и скрипт виджета работают в браузере. Виджет ещё и на чужих сайтах
+    // (TASK-023): тексты настроек в нём выводятся только как текст, правила те же.
+    files: [
+      'apps/cabinet/src/**/*.{ts,vue}',
+      'apps/cabinet/test/**/*.ts',
+      'apps/widget/src/**/*.ts',
+      'apps/widget/test/**/*.ts',
+    ],
     languageOptions: {
       globals: globals.browser,
     },
@@ -386,7 +400,7 @@ export default defineConfig([
   {
     // В тестах кабинета адреса javascript: это проверяемые строки (их должен отклонить код),
     // а не ссылки. Остальные правила блока выше в тестах действуют.
-    files: ['apps/cabinet/test/**/*.ts'],
+    files: ['apps/cabinet/test/**/*.ts', 'apps/widget/test/**/*.ts'],
     rules: { 'no-script-url': 'off' },
   },
   // Последним: отключает правила оформления, которые спорят с Prettier.

@@ -47,6 +47,7 @@ export {
   type WidgetSettings,
 } from './widget-settings.ts';
 export {
+  botUsernameSchema,
   createVisitRequestSchema,
   createVisitResponseSchema,
   messengerPlatforms,

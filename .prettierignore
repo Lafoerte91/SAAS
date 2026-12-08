@@ -11,3 +11,7 @@ CLAUDE.md
 .claude/
 # Снимки и журнал миграций пишет drizzle-kit в своём формате, вручную их не правят.
 **/migrations/meta/
+
+# Отчёты сквозных тестов виджета (Playwright).
+test-results/
+playwright-report/

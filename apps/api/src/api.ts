@@ -1,9 +1,10 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { HttpError } from './http-error.ts';
 import { registerAuthRoutes, type AuthSettings } from './modules/auth/routes.ts';
-import { registerSitesRoutes } from './modules/sites/routes.ts';
+import { registerSitesRoutes, WIDGET_SCRIPT_PATH } from './modules/sites/routes.ts';
 import { registerWidgetPublicRoutes, type WidgetLimits } from './modules/widget/public-routes.ts';
 import { registerWidgetRoutes } from './modules/widget/routes.ts';
+import { registerWidgetScriptRoute } from './modules/widget/script-route.ts';
 
 // Маршруты для кабинета под общим префиксом /api (ТЗ 4.1). /health остаётся без префикса.
 // Здесь же защита, общая для всех маршрутов /api:
@@ -20,6 +21,8 @@ export type ApiSettings = AuthSettings & {
   origins: string[];
   // Пределы частоты адресов виджета. Не заданы: значения по умолчанию (задают тесты).
   widgetLimits?: Partial<WidgetLimits>;
+  // Файл собранного скрипта виджета. Не задан: apps/widget/dist/widget.js (задают тесты).
+  widgetScriptFile?: string;
 };
 
 // Методы, которые ничего не меняют. Остальные (POST, PUT, PATCH, DELETE и любые другие)
@@ -64,4 +67,9 @@ export function registerApi(app: FastifyInstance, settings: ApiSettings): void {
     },
     { prefix: '/api/widget' },
   );
+  // Файл скрипта виджета (TASK-023): свой плагин, хуки кабинета (no-store, Origin)
+  // на него не действуют.
+  app.register(async (script) => {
+    registerWidgetScriptRoute(script, WIDGET_SCRIPT_PATH, settings.widgetScriptFile);
+  });
 }

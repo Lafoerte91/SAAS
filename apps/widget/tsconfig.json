@@ -1,0 +1,12 @@
+{
+  // Код для браузера: скрипт виджета и его модульные тесты.
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // Модули собирает Vite, а не Node, поэтому правила поиска модулей как у сборщика.
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": []
+  },
+  "include": ["src", "test"]
+}
