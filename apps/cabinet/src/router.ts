@@ -1,4 +1,5 @@
 import { createRouter, type RouteRecordRaw, type RouterHistory } from 'vue-router';
+import BotsPage from './pages/BotsPage.vue';
 import CabinetPage from './pages/CabinetPage.vue';
 import CheckEmailPage from './pages/CheckEmailPage.vue';
 import ForgotPasswordPage from './pages/ForgotPasswordPage.vue';
@@ -37,6 +38,7 @@ const routes: RouteRecordRaw[] = [
     meta: { requiresAuth: true },
     props: true,
   },
+  { path: '/bots', name: 'bots', component: BotsPage, meta: { requiresAuth: true } },
   { path: '/login', name: 'login', component: LoginPage },
   { path: '/register', name: 'register', component: RegisterPage },
   { path: '/check-email', name: 'check-email', component: CheckEmailPage },

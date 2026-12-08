@@ -1,5 +1,5 @@
 import type { CreateVisitRequest } from '@saas/shared';
-import { parseUrl } from './url.ts';
+import { parseUrl, withoutFragment } from './url.ts';
 import { widgetApiLimits } from './validate.ts';
 
 // Данные визита для сервера при клике по мессенджеру (ТЗ 7.5). Значения обрезаются
@@ -51,9 +51,10 @@ function textOrNull(value: string | null | undefined, max: number): string | nul
 
 // Адрес http(s) не длиннее предела или null. Адрес не обрезается: обрезанный адрес
 // мог бы вести не туда. Другие схемы (android-app:, file:) сервер не принимает.
+// Часть после # убирается и здесь: визит мог сохраниться в localStorage до TASK-024.
 function httpUrlOrNull(value: string): string | null {
   const url = value.length > widgetApiLimits.url ? null : parseUrl(value);
-  return url?.protocol === 'https:' || url?.protocol === 'http:' ? value : null;
+  return url?.protocol === 'https:' || url?.protocol === 'http:' ? withoutFragment(value) : null;
 }
 
 // Текущая страница обязательна. Слишком длинный адрес: без параметров, затем только сайт.

@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { ConfigError, loadConfig } from '../src/config.ts';
 
 // Значения по умолчанию для настроек, которые здесь не проверяются.
-const defaults = { logLevel: 'info', trustProxy: [], devLetters: false };
+// botsDisabledReason (TASK-024): без ключа шифрования и публичного адреса боты выключены.
+const defaults = {
+  logLevel: 'info',
+  trustProxy: [],
+  devLetters: false,
+  botsDisabledReason: 'подключение ботов выключено: не задано BOT_TOKEN_ENCRYPTION_KEY, PUBLIC_URL',
+};
 
 describe('loadConfig', () => {
   it('берёт значения по умолчанию, если переменные не заданы', () => {

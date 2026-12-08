@@ -1,4 +1,4 @@
-import { and, asc, count, eq, ne, sql } from 'drizzle-orm';
+import { and, asc, count, eq, inArray, ne, sql } from 'drizzle-orm';
 import { generateSiteKey, type Site } from '@saas/shared';
 import { siteKeys, sites, type Transaction } from '../../db/index.ts';
 import { checkedId } from '../../ids.ts';
@@ -141,6 +141,24 @@ export async function deleteSite(
     .where(ownSite(accountId, siteId))
     .returning({ id: sites.id });
   return deleted.length > 0;
+}
+
+// Какие из номеров сайтов есть в этом аккаунте (TASK-024: привязка бота к сайтам).
+export async function existingSiteIds(
+  tx: Transaction,
+  accountId: string,
+  siteIds: string[],
+): Promise<string[]> {
+  if (siteIds.length === 0) {
+    return [];
+  }
+  const rows = await tx
+    .select({ id: sites.id })
+    .from(sites)
+    .where(
+      and(eq(sites.accountId, checkedId(accountId)), inArray(sites.id, siteIds.map(checkedId))),
+    );
+  return rows.map((row) => row.id);
 }
 
 function ownSite(accountId: string, siteId: string) {

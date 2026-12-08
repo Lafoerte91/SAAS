@@ -188,8 +188,8 @@ test('tester-task-023: заблокированное всплывающее о�
   await page.goto(`${SITE}/`);
   await page.getByRole('button', { name: 'Написать нам' }).click();
   await page.locator(`${dialog} .msg`).click();
-  await page.waitForURL(`https://t.me/shop_bot?start=${VISIT_CODE}`);
-  expect(recorded.botUrls).toEqual([`https://t.me/shop_bot?start=${VISIT_CODE}`]);
+  await page.waitForURL(`https://t.me/shop_bot?start=v_${VISIT_CODE}`);
+  expect(recorded.botUrls).toEqual([`https://t.me/shop_bot?start=v_${VISIT_CODE}`]);
   expect(context.pages().length).toBe(1);
   expect(problems).toEqual(clean());
 });
@@ -201,7 +201,7 @@ test('tester-task-023: вкладка бота без window.opener', async ({ p
   const botTab = context.waitForEvent('page');
   await page.locator(`${dialog} .msg`).click();
   const tab = await botTab;
-  await tab.waitForURL(`https://t.me/shop_bot?start=${VISIT_CODE}`);
+  await tab.waitForURL(`https://t.me/shop_bot?start=v_${VISIT_CODE}`);
   expect(await tab.evaluate(() => window.opener === null)).toBe(true);
 });
 
@@ -256,7 +256,7 @@ test('tester-task-023: запросы к серверу без cookie, тело 
   await page.getByRole('button', { name: 'Написать нам' }).click();
   const botTab = context.waitForEvent('page');
   await page.locator(`${dialog} .msg`).click();
-  await (await botTab).waitForURL(`https://t.me/shop_bot?start=${VISIT_CODE}`);
+  await (await botTab).waitForURL(`https://t.me/shop_bot?start=v_${VISIT_CODE}`);
 
   const paths = requests.map((request) => `${request.method()} ${new URL(request.url()).pathname}`);
   const base = `/api/widget/${SITE_KEY}`;

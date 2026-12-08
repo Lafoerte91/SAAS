@@ -79,6 +79,17 @@ describe('buildVisitRequest', () => {
     expect(createVisitRequestSchema.safeParse(request).success).toBe(true);
   });
 
+  it('часть адреса после # не отправляется (TASK-023 Л-1), даже из старого визита', () => {
+    const request = buildVisitRequest({
+      ...base,
+      landingUrl: 'https://site.test/?utm_source=ya#access_token=AAA',
+      pageUrl: 'https://site.test/catalog#refresh_token=BBB',
+    });
+    expect(request.landingUrl).toBe('https://site.test/?utm_source=ya');
+    expect(request.pageUrl).toBe('https://site.test/catalog');
+    expect(request.utmSource).toBe('ya');
+  });
+
   it('ClientID не из цифр не отправляется', () => {
     for (const clientId of ['abc', '1'.repeat(41), '12.5', '']) {
       expect(buildVisitRequest({ ...base, clientId }).clientId).toBeNull();

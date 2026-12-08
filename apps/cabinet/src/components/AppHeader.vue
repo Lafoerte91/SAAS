@@ -43,6 +43,7 @@ async function onLogout() {
     <div class="account-switcher" data-test="account-switcher">
       <template v-if="session.me !== null">
         <RouterLink to="/sites" class="nav-link" data-test="nav-sites">Сайты</RouterLink>
+        <RouterLink to="/bots" class="nav-link" data-test="nav-bots">Боты</RouterLink>
         <select
           v-if="session.me.accounts.length > 1"
           class="account-select"

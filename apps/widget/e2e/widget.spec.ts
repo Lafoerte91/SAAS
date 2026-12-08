@@ -64,8 +64,8 @@ test('компьютер: переход в Telegram с кодом визита 
   const botTab = context.waitForEvent('page');
   await page.locator(`${dialog} .msg`).click();
   const tab = await botTab;
-  await tab.waitForURL(`https://t.me/shop_bot?start=${VISIT_CODE}`);
-  expect(recorded.botUrls).toEqual([`https://t.me/shop_bot?start=${VISIT_CODE}`]);
+  await tab.waitForURL(`https://t.me/shop_bot?start=v_${VISIT_CODE}`);
+  expect(recorded.botUrls).toEqual([`https://t.me/shop_bot?start=v_${VISIT_CODE}`]);
   expect(recorded.visits).toEqual([
     expect.objectContaining({
       platform: 'telegram',
@@ -95,7 +95,7 @@ test.describe('телефон', () => {
     await page.goto(`${SITE}/`);
     await page.getByRole('button', { name: 'Написать нам' }).click();
     await page.locator(`${dialog} .msg`).click();
-    await page.waitForURL(`https://t.me/shop_bot?start=${VISIT_CODE}`);
-    expect(recorded.botUrls).toEqual([`https://t.me/shop_bot?start=${VISIT_CODE}`]);
+    await page.waitForURL(`https://t.me/shop_bot?start=v_${VISIT_CODE}`);
+    expect(recorded.botUrls).toEqual([`https://t.me/shop_bot?start=v_${VISIT_CODE}`]);
   });
 });

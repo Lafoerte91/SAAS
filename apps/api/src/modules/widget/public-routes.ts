@@ -10,6 +10,7 @@ import { withAccount, withoutAccount, type Transaction } from '../../db/index.ts
 import { HttpError } from '../../http-error.ts';
 import { readAccountTimezone } from '../accounts/accounts.ts';
 import { RateLimiter, rateLimitKeyOfIp, type RateLimit } from '../auth/rate-limiter.ts';
+import { activeMessengersOfSite } from '../bots/client-bots.ts';
 import {
   findSiteByKey,
   markSiteSeen,
@@ -190,8 +191,9 @@ async function publicSettings(
   if (settings === undefined) {
     throw notFound();
   }
-  // Мессенджеры сайта появятся с ботами (TASK-024), до этого список пустой.
-  return { settings, metrikaCounterId: site.metrikaCounterId, messengers: [] };
+  // Мессенджеры сайта: активные боты, привязанные к нему (TASK-024). Без бота список пустой.
+  const messengers = await activeMessengersOfSite(tx, site.accountId, site.siteId);
+  return { settings, metrikaCounterId: site.metrikaCounterId, messengers };
 }
 
 async function addToTodayCounter(

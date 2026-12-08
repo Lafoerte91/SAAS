@@ -509,7 +509,7 @@ describe('tester-task-023: хранилище браузера недоступ�
     find('.fab').click();
     find('.msg').click();
     await vi.advanceTimersByTimeAsync(5000);
-    expect(tab.location.href).toBe(`https://t.me/shop_bot?start=${VISIT_CODE}`);
+    expect(tab.location.href).toBe(`https://t.me/shop_bot?start=v_${VISIT_CODE}`);
   }
 
   it('обращение к localStorage бросает SecurityError (приватный режим, запрет сайта)', async () => {
@@ -894,7 +894,7 @@ describe('tester-task-023: Метрика', () => {
     await clickTelegram();
     await vi.advanceTimersByTimeAsync(10);
     expect(visitsOf(calls)[0]?.body).toMatchObject({ clientId: null });
-    expect(tab.location.href).toBe(`https://t.me/shop_bot?start=${VISIT_CODE}`);
+    expect(tab.location.href).toBe(`https://t.me/shop_bot?start=v_${VISIT_CODE}`);
   });
 
   it('ym не функция: молча пропускается', async () => {
@@ -905,7 +905,7 @@ describe('tester-task-023: Метрика', () => {
     await clickTelegram();
     await vi.advanceTimersByTimeAsync(10);
     expect(visitsOf(calls)[0]?.body).toMatchObject({ clientId: null });
-    expect(tab.location.href).toBe(`https://t.me/shop_bot?start=${VISIT_CODE}`);
+    expect(tab.location.href).toBe(`https://t.me/shop_bot?start=v_${VISIT_CODE}`);
   });
 
   it('ym бросает на getClientID и reachGoal: визит без ClientID, переход с кодом', async () => {
@@ -918,7 +918,7 @@ describe('tester-task-023: Метрика', () => {
     await clickTelegram();
     await vi.advanceTimersByTimeAsync(10);
     expect(visitsOf(calls)[0]?.body).toMatchObject({ clientId: null });
-    expect(tab.location.href).toBe(`https://t.me/shop_bot?start=${VISIT_CODE}`);
+    expect(tab.location.href).toBe(`https://t.me/shop_bot?start=v_${VISIT_CODE}`);
   });
 
   for (const counter of [null, '', '0', '00', 'abc', '123abc', '1'.repeat(13), '-5']) {
@@ -956,7 +956,7 @@ describe('tester-task-023: Метрика', () => {
     await vi.advanceTimersByTimeAsync(1);
     expect(visitsOf(calls)[0]?.body).toMatchObject({ clientId: null });
     await vi.advanceTimersByTimeAsync(10);
-    expect(tab.location.href).toBe(`https://t.me/shop_bot?start=${VISIT_CODE}`);
+    expect(tab.location.href).toBe(`https://t.me/shop_bot?start=v_${VISIT_CODE}`);
     // Метрика ответила поздно: ничего не происходит.
     for (const callback of callbacks) {
       callback('1712345678901234567');
@@ -1032,7 +1032,7 @@ describe('tester-task-023: код визита и переход к боту', (
     await loadPage();
     await clickTelegram();
     await vi.advanceTimersByTimeAsync(2999);
-    expect(tab.location.href).toBe(`https://t.me/shop_bot?start=${VISIT_CODE}`);
+    expect(tab.location.href).toBe(`https://t.me/shop_bot?start=v_${VISIT_CODE}`);
   });
 
   it('сервер не ответил за 3 с: ровно через 3 с переход без кода, поздний ответ не мешает', async () => {
@@ -1082,7 +1082,7 @@ describe('tester-task-023: код визита и переход к боту', (
     await clickTelegram();
     await vi.advanceTimersByTimeAsync(5000);
     expect(assign).toHaveBeenCalledTimes(1);
-    expect(assign).toHaveBeenCalledWith(`https://t.me/shop_bot?start=${VISIT_CODE}`);
+    expect(assign).toHaveBeenCalledWith(`https://t.me/shop_bot?start=v_${VISIT_CODE}`);
   });
 
   it('window.open бросает исключение: переход в той же вкладке', async () => {
@@ -1094,7 +1094,7 @@ describe('tester-task-023: код визита и переход к боту', (
     await loadPage();
     await clickTelegram();
     await vi.advanceTimersByTimeAsync(5000);
-    expect(assign).toHaveBeenCalledWith(`https://t.me/shop_bot?start=${VISIT_CODE}`);
+    expect(assign).toHaveBeenCalledWith(`https://t.me/shop_bot?start=v_${VISIT_CODE}`);
   });
 
   it('вкладка открыта синхронно в клике и сразу без opener', async () => {
@@ -1108,7 +1108,7 @@ describe('tester-task-023: код визита и переход к боту', (
     expect(tab.opener).toBeNull();
     expect(tab.location.href).toBe('about:blank');
     await vi.advanceTimersByTimeAsync(2000);
-    expect(tab.location.href).toBe(`https://t.me/shop_bot?start=${VISIT_CODE}`);
+    expect(tab.location.href).toBe(`https://t.me/shop_bot?start=v_${VISIT_CODE}`);
   });
 
   it('посетитель закрыл пустую вкладку, пока ждал: сайт не уводится, вкладка не трогается', async () => {

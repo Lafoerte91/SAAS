@@ -175,6 +175,26 @@ const originListSchema = z
   )
   .pipe(z.array(originSchema).optional());
 
+// Ключ шифрования токенов ботов (TASK-024, ТЗ 9): AES-256-GCM, 32 байта в виде
+// 64 шестнадцатеричных символов (так его выдаёт openssl rand -hex 32).
+// Значение сразу завёрнуто в Secret: при выводе настроек оно не видно.
+const encryptionKeySchema = z
+  .string()
+  .trim()
+  .regex(/^[0-9a-fA-F]{64}$/, {
+    error: 'ожидается 32 байта в виде 64 шестнадцатеричных символов (openssl rand -hex 32)',
+  })
+  .transform((value) => new Secret(value));
+
+// Публичный адрес сервера для вебхуков (TASK-024). Telegram принимает вебхуки только
+// по HTTPS (docs/research/telegram-bot-api.md, раздел 4), поэтому только https.
+const publicUrlError = 'ожидается адрес вида https://узел или https://узел:порт, без пути';
+const publicUrlSchema = z
+  .string()
+  .trim()
+  .transform(parseOrigin)
+  .pipe(z.string({ error: publicUrlError }).startsWith('https://', { error: publicUrlError }));
+
 // Схема переменных окружения сервера.
 // Переменные всегда приходят строками, поэтому PORT превращаем в число через coerce.
 const envSchema = z.object({
@@ -189,6 +209,8 @@ const envSchema = z.object({
   SERVICE_NAME: z.string().trim().min(1).max(100).default('Сервис'),
   // Маршрут разработки «последние письма» (TASK-020). Только точные значения true и false.
   DEV_LETTERS: z.enum(['true', 'false']).default('false'),
+  BOT_TOKEN_ENCRYPTION_KEY: encryptionKeySchema.optional(),
+  PUBLIC_URL: publicUrlSchema.optional(),
   NODE_ENV: z.string().optional(),
 });
 
@@ -199,6 +221,14 @@ export type CabinetSettings = {
   // Точный список значений заголовка Origin, с которых принимаются изменяющие запросы (ТЗ 11).
   origins: string[];
   serviceName: string;
+};
+
+// Настройки ботов клиента (TASK-024).
+export type BotsSettings = {
+  // Ключ шифрования токенов ботов в базе.
+  encryptionKey: Secret;
+  // Публичный адрес сервера без / на конце: из него собирается адрес вебхука бота.
+  publicUrl: string;
 };
 
 export type Config = {
@@ -213,6 +243,10 @@ export type Config = {
   cabinet?: CabinetSettings;
   // Подключать маршрут разработки GET /api/dev/letters. Всегда false при NODE_ENV=production.
   devLetters: boolean;
+  // Нет поля: не заданы ключ шифрования или публичный адрес, боты выключены,
+  // причина в botsDisabledReason. Сервер при этом работает (критерий TASK-024).
+  bots?: BotsSettings;
+  botsDisabledReason?: string;
 };
 
 // Отдельный класс ошибки: по нему server.ts отличает неверные настройки от прочих сбоев.
@@ -259,6 +293,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   if (result.data.DATABASE_URL !== undefined) {
     config.database = result.data.DATABASE_URL;
   }
+  Object.assign(config, botsSettings(result.data.BOT_TOKEN_ENCRYPTION_KEY, result.data.PUBLIC_URL));
   const cabinetUrl = result.data.CABINET_URL;
   if (cabinetUrl !== undefined) {
     config.cabinet = {
@@ -268,4 +303,20 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     };
   }
   return config;
+}
+
+// Боты включены, только если заданы и ключ, и адрес. Иначе причина для журнала и ответа
+// кабинету: какие переменные не заданы (без значений).
+function botsSettings(
+  encryptionKey: Secret | undefined,
+  publicUrl: string | undefined,
+): Pick<Config, 'bots' | 'botsDisabledReason'> {
+  if (encryptionKey !== undefined && publicUrl !== undefined) {
+    return { bots: { encryptionKey, publicUrl } };
+  }
+  const missing = [
+    encryptionKey === undefined ? 'BOT_TOKEN_ENCRYPTION_KEY' : undefined,
+    publicUrl === undefined ? 'PUBLIC_URL' : undefined,
+  ].filter((name) => name !== undefined);
+  return { botsDisabledReason: `подключение ботов выключено: не задано ${missing.join(', ')}` };
 }

@@ -418,6 +418,55 @@ https://core.telegram.org/bots/api#update, поле `my_chat_member`
 - Клиент создаёт ссылки вручную по одной, поэтому лимит частоты на обычную работу не влияет. Массовое создание пачкой упрётся в него. Личных пригласительных ссылок на посетителя в ТЗ 2.1 нет: посетитель идёт по ссылке через бота.
 - Общий лимит числа ссылок на канал не найден: до него не дошли. В канале сейчас больше 20 ссылок бота, ошибок количества не было.
 
+## 8. Бот клиента: подключение, вебхук, сообщения (TASK-024)
+
+Прочитано 2026-12-08, Bot API 10.5 (22 ноября 2026, в 10.5 метод `getMe` возвращает `BotFullInfo` вместо `User`).
+
+### Создание бота в BotFather
+Источник: https://core.telegram.org/bots/features#botfather
+- Команда `/newbot`: BotFather спрашивает имя и username, затем выдаёт токен.
+- Username: 5–32 символа, латиница, цифры и `_`, без учёта регистра, должен оканчиваться на `bot` (`tetris_bot`, `TetrisBot`).
+- Токен вида `110201543:AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw`. Формат строго не описан, только пример. Токен даёт полное управление ботом, хранить в секрете.
+- Токен утёк или потерян: команда `/token` выпускает новый.
+
+### Запросы и ответы
+Источник: https://core.telegram.org/bots/api#making-requests
+- Адрес `https://api.telegram.org/bot<токен>/<метод>`, только HTTPS, GET или POST; параметры можно передать в `application/json`.
+- Ответ: JSON с `ok` (boolean) и необязательным `description`. При `ok: true` результат в `result`. При ошибке `ok: false`, `error_code` (целое; «содержимое может измениться») и иногда `parameters` (`ResponseParameters`).
+- `ResponseParameters.retry_after`: сколько секунд ждать при превышении лимита (https://core.telegram.org/bots/api#responseparameters).
+
+### getMe
+Источник: https://core.telegram.org/bots/api#getme
+- Без параметров, проверка токена. Возвращает `BotFullInfo` (поля `id`, `is_bot`, `first_name`, `username` и др.).
+
+### setWebhook / deleteWebhook
+Источник: https://core.telegram.org/bots/api#setwebhook, https://core.telegram.org/bots/api#deletewebhook
+- `setWebhook`: `url` (HTTPS, обязателен), `allowed_updates` (список типов событий; без него остаётся прошлая настройка), `secret_token` (1–256 символов `A-Z a-z 0-9 _ -`, приходит в заголовке `X-Telegram-Bot-Api-Secret-Token` каждого запроса), необязательные `max_connections` (1–100, по умолчанию 40), `drop_pending_updates`, `ip_address`, `certificate`.
+- Telegram шлёт HTTPS POST с JSON `Update`; ответ не 2XX — повторяет «разумное число раз».
+- `deleteWebhook`: необязательный `drop_pending_updates`. Возвращает True.
+- Порты вебхука: 443, 80, 88, 8443.
+
+### sendMessage
+Источник: https://core.telegram.org/bots/api#sendmessage
+- `chat_id`, `text` (1–4096 символов после разбора разметки). Без `parse_mode` текст уходит как есть, разметка не применяется.
+
+### Update и Message
+Источник: https://core.telegram.org/bots/api#update, https://core.telegram.org/bots/api#message
+- `Update.update_id`: целое, растёт по порядку; позволяет отбросить повторы. После недели тишины следующий номер выбирается случайно.
+- `Update.message`: новое входящее сообщение.
+- `Message`: `chat` (`id`, `type`: `private` для личного чата), `from` (`id`, `is_bot`), `text`, `caption`, `photo` (массив `PhotoSize`, «доступные размеры фото»), `document`, `voice` и другие вложения (`animation`, `sticker`, `video`, `video_note`, `audio`, `contact`, `location`, `venue`, `poll`, `dice`, `story`). У файлов есть `file_id`.
+- `chat.id` может быть больше 32 бит (до 52 значащих бит): хранить строкой или 64-битным числом.
+
+### Глубокие ссылки /start
+Источник: https://core.telegram.org/bots/features#deep-linking
+- `https://t.me/<бот>?start=<параметр>`: в личном чате бот получает сообщение `/start <параметр>`.
+- Параметр до 64 символов, `A-Z a-z 0-9 _ -`.
+
+### Решения в коде (TASK-024)
+- Клиент Bot API свой (`apps/api/src/modules/platforms/telegram/client.ts`), без grammY: четыре метода, POST JSON, таймаут 10 с.
+- `allowed_updates: ["message"]`: другие события боту клиента не нужны.
+- `getMe` с 404 считается неверным токеном: коды ошибок в документации не перечислены, 404 на токен несуществующего бота не проверен вживую (проверить в TASK-026). 401 — токен недействителен или отозван.
+
 ## Вопросы без ответа
 
 Ответа в официальной документации нет. Проверять на тестовом канале или спрашивать у @BotSupport. Вопросы 2–5 закрыты живой проверкой 2026-11-26 (раздел «Проверено вживую»), ответы приписаны.

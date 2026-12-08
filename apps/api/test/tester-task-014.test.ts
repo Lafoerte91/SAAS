@@ -5,10 +5,16 @@ import { eq, sql, TransactionRollbackError } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   accounts,
+  clientBots,
+  conversations,
+  conversationVisits,
   DatabaseError,
   memberships,
+  messages,
+  platformUpdates,
   serviceAdmins,
   sessions,
+  siteBots,
   sites,
   userAccounts,
   users,
@@ -93,7 +99,9 @@ describe('tester: TASK-014', () => {
       .insert(widgetSettings)
       .values({ siteId, accountId: accountA, settings: { style: 'strict' } });
     // TASK-022: то же для визитов и счётчиков виджета.
+    const visitId = 'c1c1c1c1-c1c1-4c1c-8c1c-c1c1c1c1c1c1';
     await db.insert(visits).values({
+      id: visitId,
       accountId: accountA,
       siteId,
       platform: 'telegram',
@@ -102,6 +110,43 @@ describe('tester: TASK-014', () => {
       expiresAt: new Date(),
     });
     await db.insert(widgetStatsDaily).values({ accountId: accountA, siteId, date: '2026-12-01' });
+    // TASK-024: боты, чаты, сообщения и сырые события.
+    const botId = 'c2c2c2c2-c2c2-4c2c-8c2c-c2c2c2c2c2c2';
+    const chatId = 'c3c3c3c3-c3c3-4c3c-8c3c-c3c3c3c3c3c3';
+    await db.insert(clientBots).values({
+      id: botId,
+      accountId: accountA,
+      platform: 'telegram',
+      messengerBotId: '1',
+      username: 'a_bot',
+      tokenEncrypted: 'v1.x.y.z',
+      webhookSecretHash: 'h',
+      status: 'active',
+      welcomeText: 'Привет',
+    });
+    await db
+      .insert(siteBots)
+      .values({ accountId: accountA, siteId, platform: 'telegram', clientBotId: botId });
+    await db.insert(conversations).values({
+      id: chatId,
+      accountId: accountA,
+      clientBotId: botId,
+      platform: 'telegram',
+      messengerUserId: '5',
+    });
+    await db
+      .insert(conversationVisits)
+      .values({ accountId: accountA, conversationId: chatId, visitId });
+    await db
+      .insert(messages)
+      .values({ accountId: accountA, conversationId: chatId, direction: 'in', type: 'text' });
+    await db.insert(platformUpdates).values({
+      accountId: accountA,
+      source: 'telegram',
+      botId,
+      updateId: 1,
+      payload: {},
+    });
   });
 
   afterAll(async () => {

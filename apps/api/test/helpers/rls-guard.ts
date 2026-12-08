@@ -43,6 +43,15 @@ export const tablesWithoutAccountPolicy: Readonly<Record<string, GuardException>
       'по нему публичные адреса виджета находят сайт, когда сессии и аккаунта нет',
     columns: ['account_id', 'site_id', 'site_key'],
   },
+  // TASK-024. Почему без политики: Telegram присылает событие без сессии, на адрес с номером
+  // бота. client_bots под RLS без аккаунта пуста, поэтому аккаунт бота ищется здесь
+  // (withoutAccount), а секрет сверяется и событие пишется через withAccount(аккаунт бота).
+  bot_webhooks: {
+    reason:
+      'указатель «бот → аккаунт» без данных клиента (TASK-024, как site_keys): ' +
+      'по нему вебхук мессенджера находит аккаунт бота, когда сессии и аккаунта нет',
+    columns: ['account_id', 'client_bot_id'],
+  },
 };
 
 // Точное условие политики в том виде, как его отдаёт pg_policies (qual и with_check).

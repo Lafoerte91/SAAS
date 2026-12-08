@@ -12,6 +12,7 @@ import {
 import type { ScriptConfig } from './script-tag.ts';
 import type { Messenger, WidgetConfig } from './settings.ts';
 import { VisitorStore } from './storage.ts';
+import { withoutFragment } from './url.ts';
 import { accentColors } from './ui/colors.ts';
 import { WidgetView } from './ui/view.ts';
 
@@ -242,7 +243,7 @@ class Widget {
       clientId,
       landingUrl: visit.landingUrl,
       referrer: visit.referrer,
-      pageUrl: window.location.href,
+      pageUrl: withoutFragment(window.location.href),
     });
     return this.api.createVisit(request, VISIT_WAIT_MS);
   }
@@ -264,7 +265,7 @@ class Widget {
 }
 
 function currentPage(): { url: string; referrer: string } {
-  return { url: window.location.href, referrer: document.referrer };
+  return { url: withoutFragment(window.location.href), referrer: document.referrer };
 }
 
 function isPhone(): boolean {

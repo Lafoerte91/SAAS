@@ -5,6 +5,7 @@ import {
   check,
   date,
   foreignKey,
+  index,
   integer,
   jsonb,
   pgPolicy,
@@ -207,7 +208,232 @@ export const visits = pgTable(
     }).onDelete('cascade'),
     check('visits_code_check', sql`${table.code} ~ '^[A-Za-z0-9]{16}$'`),
     check('visits_platform_check', sql`${table.platform} in ('telegram', 'max')`),
+    // Цель для ссылки из conversation_visits (TASK-024): ссылка проверяет и аккаунт (Т-6).
+    unique('visits_account_id_id_unique').on(table.accountId, table.id),
     accountIsolation('visits_account_isolation', table.accountId),
+  ],
+);
+
+// Бот клиента в мессенджере (ТЗ 7.6, TASK-024). Через него идут чаты виджета.
+export const clientBots = pgTable(
+  'client_bots',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    accountId: uuid('account_id').notNull(),
+    platform: text('platform', { enum: ['telegram', 'max'] }).notNull(),
+    // Номер бота в мессенджере (у Telegram поле id из getMe, до 52 бит): строкой,
+    // чтобы одна колонка подошла и Telegram, и MAX.
+    messengerBotId: text('messenger_bot_id').notNull(),
+    // Имя бота только из ответа мессенджера (getMe), клиент его не вводит.
+    username: text('username').notNull(),
+    // Токен зашифрован AES-256-GCM (src/token-cipher.ts), в открытом виде не хранится.
+    tokenEncrypted: text('token_encrypted').notNull(),
+    // SHA-256 секрета вебхука (secret_token у setWebhook). Сам секрет не хранится.
+    webhookSecretHash: text('webhook_secret_hash').notNull(),
+    status: text('status', { enum: ['active', 'disconnected'] }).notNull(),
+    // Приветствие после /start (ТЗ 7.6). Отправляется как текст, без разметки.
+    welcomeText: text('welcome_text').notNull(),
+    createdAt: timestamptz('created_at').notNull().defaultNow(),
+  },
+  (table) => [
+    foreignKey({
+      name: 'client_bots_account_id_fk',
+      columns: [table.accountId],
+      foreignColumns: [accounts.id],
+    }).onDelete('cascade'),
+    // Один бот мессенджера во всём сервисе подключён к одному аккаунту. Почему без account_id
+    // (исключение из Т-7, записано в стражe db-schema.test.ts): у бота один вебхук, и второе
+    // подключение того же бота в другом аккаунте перехватило бы все его сообщения.
+    // Значение клиент не выбирает: номер приходит от мессенджера по токену (getMe).
+    unique('client_bots_platform_bot_unique').on(table.platform, table.messengerBotId),
+    // Цели для ссылок из таблиц бота (Т-6): аккаунт, номер; аккаунт, номер, мессенджер.
+    unique('client_bots_account_id_id_unique').on(table.accountId, table.id),
+    unique('client_bots_account_id_id_platform_unique').on(
+      table.accountId,
+      table.id,
+      table.platform,
+    ),
+    check('client_bots_platform_check', sql`${table.platform} in ('telegram', 'max')`),
+    check('client_bots_status_check', sql`${table.status} in ('active', 'disconnected')`),
+    check('client_bots_messenger_bot_id_check', sql`${table.messengerBotId} ~ '^[0-9]{1,20}$'`),
+    check('client_bots_username_check', sql`${table.username} ~ '^[A-Za-z0-9_]{5,32}$'`),
+    accountIsolation('client_bots_account_isolation', table.accountId),
+  ],
+);
+
+// Привязка бота к сайту (ТЗ 7.6): один бот на несколько сайтов, у сайта один бот
+// каждого мессенджера. platform в ключе: позже у сайта будет и бот Telegram, и бот MAX.
+export const siteBots = pgTable(
+  'site_bots',
+  {
+    accountId: uuid('account_id').notNull(),
+    siteId: uuid('site_id').notNull(),
+    platform: text('platform', { enum: ['telegram', 'max'] }).notNull(),
+    clientBotId: uuid('client_bot_id').notNull(),
+  },
+  (table) => [
+    primaryKey({ name: 'site_bots_pk', columns: [table.accountId, table.siteId, table.platform] }),
+    foreignKey({
+      name: 'site_bots_site_fk',
+      columns: [table.accountId, table.siteId],
+      foreignColumns: [sites.accountId, sites.id],
+    }).onDelete('cascade'),
+    // Ссылка и по мессенджеру: бот Telegram не встанет в строку MAX.
+    foreignKey({
+      name: 'site_bots_bot_fk',
+      columns: [table.accountId, table.clientBotId, table.platform],
+      foreignColumns: [clientBots.accountId, clientBots.id, clientBots.platform],
+    }).onDelete('cascade'),
+    check('site_bots_platform_check', sql`${table.platform} in ('telegram', 'max')`),
+    accountIsolation('site_bots_account_isolation', table.accountId),
+  ],
+);
+
+// Чат: переписка посетителя с ботом клиента (ТЗ 7.6, 9).
+export const conversations = pgTable(
+  'conversations',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    accountId: uuid('account_id').notNull(),
+    clientBotId: uuid('client_bot_id').notNull(),
+    platform: text('platform', { enum: ['telegram', 'max'] }).notNull(),
+    // Номер личного чата посетителя с ботом в мессенджере (у Telegram chat.id), строкой.
+    // На него бот отправляет ответы (sendMessage, chat_id).
+    messengerUserId: text('messenger_user_id').notNull(),
+    // CRM в первой версии нет (ТЗ 14.1): колонки по ТЗ 9, пока пустые.
+    crmType: text('crm_type', { enum: ['bitrix24', 'amocrm'] }),
+    crmChatId: text('crm_chat_id'),
+    createdAt: timestamptz('created_at').notNull().defaultNow(),
+  },
+  (table) => [
+    foreignKey({
+      name: 'conversations_bot_fk',
+      columns: [table.accountId, table.clientBotId],
+      foreignColumns: [clientBots.accountId, clientBots.id],
+    }).onDelete('cascade'),
+    // Один чат на посетителя и бота.
+    unique('conversations_bot_user_unique').on(
+      table.accountId,
+      table.clientBotId,
+      table.messengerUserId,
+    ),
+    unique('conversations_account_id_id_unique').on(table.accountId, table.id),
+    check('conversations_platform_check', sql`${table.platform} in ('telegram', 'max')`),
+    check(
+      'conversations_crm_type_check',
+      sql`${table.crmType} is null or ${table.crmType} in ('bitrix24', 'amocrm')`,
+    ),
+    accountIsolation('conversations_account_isolation', table.accountId),
+  ],
+);
+
+// Визиты чата (ТЗ 7.5): каждый приход по ссылке с кодом визита добавляет строку,
+// история сохраняется. Чат без строк: «без источника».
+export const conversationVisits = pgTable(
+  'conversation_visits',
+  {
+    accountId: uuid('account_id').notNull(),
+    conversationId: uuid('conversation_id').notNull(),
+    visitId: uuid('visit_id').notNull(),
+    createdAt: timestamptz('created_at').notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'conversation_visits_pk',
+      columns: [table.accountId, table.conversationId, table.visitId],
+    }),
+    foreignKey({
+      name: 'conversation_visits_conversation_fk',
+      columns: [table.accountId, table.conversationId],
+      foreignColumns: [conversations.accountId, conversations.id],
+    }).onDelete('cascade'),
+    // Удаление визита (вместе с сайтом) убирает и строку истории. Будущая очистка
+    // истёкших визитов должна обходить визиты, привязанные к чатам (заметки TASK-024).
+    foreignKey({
+      name: 'conversation_visits_visit_fk',
+      columns: [table.accountId, table.visitId],
+      foreignColumns: [visits.accountId, visits.id],
+    }).onDelete('cascade'),
+    accountIsolation('conversation_visits_account_isolation', table.accountId),
+  ],
+);
+
+// Сообщение чата (ТЗ 7.6, 9). Текст посетителя хранится как прислан и выводится как текст.
+export const messages = pgTable(
+  'messages',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    accountId: uuid('account_id').notNull(),
+    conversationId: uuid('conversation_id').notNull(),
+    direction: text('direction', { enum: ['in', 'out'] }).notNull(),
+    // text, photo, document, voice; остальное other с текстом «[вложение: тип]».
+    type: text('type', { enum: ['text', 'photo', 'document', 'voice', 'other'] }).notNull(),
+    text: text('text'),
+    // Ссылка на файл в мессенджере (у Telegram file_id). Файл не скачивается.
+    fileRef: text('file_ref'),
+    // Статус доставки в CRM (ТЗ 9). В первой версии CRM нет: пусто.
+    crmStatus: text('crm_status'),
+    createdAt: timestamptz('created_at').notNull().defaultNow(),
+  },
+  (table) => [
+    foreignKey({
+      name: 'messages_conversation_fk',
+      columns: [table.accountId, table.conversationId],
+      foreignColumns: [conversations.accountId, conversations.id],
+    }).onDelete('cascade'),
+    // История чата по времени (TASK-025).
+    index('messages_conversation_created_idx').on(
+      table.accountId,
+      table.conversationId,
+      table.createdAt,
+    ),
+    check('messages_direction_check', sql`${table.direction} in ('in', 'out')`),
+    check(
+      'messages_type_check',
+      sql`${table.type} in ('text', 'photo', 'document', 'voice', 'other')`,
+    ),
+    accountIsolation('messages_account_isolation', table.accountId),
+  ],
+);
+
+// Сырые события мессенджеров и CRM (ТЗ 9, 10). Повтор события отсекается уникальностью,
+// разбор идёт фоновой задачей. account_id: в событии переписка посетителя, это данные клиента.
+export const platformUpdates = pgTable(
+  'platform_updates',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    accountId: uuid('account_id').notNull(),
+    source: text('source', { enum: ['telegram', 'max', 'bitrix24', 'amocrm'] }).notNull(),
+    // Номер нашего подключения, от которого пришло событие (для Telegram: client_bots.id).
+    botId: uuid('bot_id').notNull(),
+    // Номер события у источника (у Telegram update_id).
+    updateId: bigint('update_id', { mode: 'number' }).notNull(),
+    payload: jsonb('payload').notNull(),
+    receivedAt: timestamptz('received_at').notNull().defaultNow(),
+    processedAt: timestamptz('processed_at'),
+    // Постоянный код сбоя разбора (без текста чужих ошибок).
+    error: text('error'),
+  },
+  (table) => [
+    foreignKey({
+      name: 'platform_updates_account_id_fk',
+      columns: [table.accountId],
+      foreignColumns: [accounts.id],
+    }).onDelete('cascade'),
+    // Уникальность (source, bot_id, update_id) из ТЗ 9. account_id впереди по правилу Т-7:
+    // подключение принадлежит одному аккаунту, поэтому смысл ключа тот же.
+    unique('platform_updates_update_unique').on(
+      table.accountId,
+      table.source,
+      table.botId,
+      table.updateId,
+    ),
+    check(
+      'platform_updates_source_check',
+      sql`${table.source} in ('telegram', 'max', 'bitrix24', 'amocrm')`,
+    ),
+    check('platform_updates_payload_check', sql`jsonb_typeof(${table.payload}) = 'object'`),
+    accountIsolation('platform_updates_account_isolation', table.accountId),
   ],
 );
 
@@ -331,6 +557,29 @@ export const siteKeys = pgTable(
   ],
 );
 
+// Указатель «бот → аккаунт» для вебхуков (TASK-024, по образцу site_keys).
+// Зачем: Telegram присылает событие без сессии, на адрес с номером бота. client_bots под RLS,
+// и без аккаунта (withoutAccount) в ней не видно ни одной строки. Здесь только два номера,
+// данных клиента нет (ни токена, ни секрета), поэтому политики по аккаунту нет.
+// Найдя аккаунт здесь, вебхук работает дальше через withAccount(аккаунт бота): секрет
+// сверяется с хешем в client_bots уже под политикой. Строку пишет подключение бота
+// в той же транзакции. Ссылка на client_bots(account_id, id): указатель не ведёт к чужому
+// боту, а при удалении бота удаляется сам (cascade).
+export const botWebhooks = pgTable(
+  'bot_webhooks',
+  {
+    clientBotId: uuid('client_bot_id').primaryKey(),
+    accountId: uuid('account_id').notNull(),
+  },
+  (table) => [
+    foreignKey({
+      name: 'bot_webhooks_bot_fk',
+      columns: [table.accountId, table.clientBotId],
+      foreignColumns: [clientBots.accountId, clientBots.id],
+    }).onDelete('cascade'),
+  ],
+);
+
 // Сессия входа (ТЗ, раздел 6.1). Хранится только хеш идентификатора из cookie.
 export const sessions = pgTable(
   'sessions',
@@ -400,6 +649,19 @@ export const sessionReadColumns = {
   userId: sessions.userId,
   currentAccountId: sessions.currentAccountId,
   expiresAt: sessions.expiresAt,
+};
+
+// Бот клиента без токена и хеша секрета (TASK-024). Токен читает только код отправки
+// и отключения, хеш только вебхук, явно и по одному боту.
+export const clientBotReadColumns = {
+  id: clientBots.id,
+  accountId: clientBots.accountId,
+  platform: clientBots.platform,
+  messengerBotId: clientBots.messengerBotId,
+  username: clientBots.username,
+  status: clientBots.status,
+  welcomeText: clientBots.welcomeText,
+  createdAt: clientBots.createdAt,
 };
 
 export const emailTokenReadColumns = {

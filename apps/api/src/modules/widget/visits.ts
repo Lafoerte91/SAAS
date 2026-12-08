@@ -1,5 +1,5 @@
-import { sql } from 'drizzle-orm';
-import { generateVisitCode, type VisitInput } from '@saas/shared';
+import { and, eq, gt, sql } from 'drizzle-orm';
+import { generateVisitCode, visitCodeSchema, type VisitInput } from '@saas/shared';
 import { visits, type Transaction } from '../../db/index.ts';
 import { checkedId } from '../../ids.ts';
 
@@ -47,4 +47,28 @@ export async function createVisit(
     }
   }
   throw new Error('код визита не создан: все попытки совпали с существующими кодами');
+}
+
+// Действующий визит по коду (TASK-024, /start в боте). Ищется только внутри аккаунта бота
+// по паре (account_id, code), как требует TASK-022: код уникален в аккаунте, а не в сервисе.
+// Истёкший визит (старше 7 дней) не находится. Неверный по виду код в базу не уходит.
+export async function findActiveVisit(
+  tx: Transaction,
+  accountId: string,
+  code: string,
+): Promise<{ id: string; siteId: string } | undefined> {
+  if (!visitCodeSchema.safeParse(code).success) {
+    return undefined;
+  }
+  const [row] = await tx
+    .select({ id: visits.id, siteId: visits.siteId })
+    .from(visits)
+    .where(
+      and(
+        eq(visits.accountId, checkedId(accountId)),
+        eq(visits.code, code),
+        gt(visits.expiresAt, sql`now()`),
+      ),
+    );
+  return row;
 }

@@ -79,10 +79,17 @@ describe('схема продукта, роли и права', () => {
     it('схема продукта: ожидаемые таблицы, пробных таблиц TASK-012 нет', async () => {
       expect(await tableNames()).toEqual([
         'accounts',
+        'bot_webhooks',
+        'client_bots',
+        'conversation_visits',
+        'conversations',
         'email_tokens',
         'memberships',
+        'messages',
+        'platform_updates',
         'service_admins',
         'sessions',
+        'site_bots',
         'site_keys',
         'sites',
         'user_accounts',
@@ -343,7 +350,16 @@ describe('схема продукта, роли и права', () => {
         // Т-7: ключ сайта уникален во всём сервисе по смыслу (по нему скрипт находит сайт),
         // значение случайное (generateSiteKey, больше 128 бит) и клиентом не выбирается (TASK-021).
         const isRandomKey = index.table === 'sites' && index.columns === 'site_key';
-        expect(isRandomId || isRandomKey || columns.includes(accountColumn), index.name).toBe(true);
+        // TASK-024: бот мессенджера уникален во всём сервисе (один бот — один аккаунт): у бота
+        // один вебхук, второе подключение в другом аккаунте перехватило бы его сообщения.
+        // Номер бота клиент не выбирает: его отдаёт мессенджер по токену (getMe).
+        const isMessengerBot =
+          index.table === 'client_bots' &&
+          [...columns].sort().join(',') === 'messenger_bot_id,platform';
+        expect(
+          isRandomId || isRandomKey || isMessengerBot || columns.includes(accountColumn),
+          index.name,
+        ).toBe(true);
       }
     });
   });
@@ -360,7 +376,15 @@ describe('схема продукта, роли и права', () => {
     it('идентификаторы UUID', async () => {
       // Номер счётчика Метрики (TASK-021) не идентификатор строки, а номер во внешнем сервисе:
       // хранится строкой цифр, как его вводит клиент.
-      const externalIds = new Set(['sites.metrika_counter_id']);
+      // TASK-024: номера в мессенджере и в CRM тоже внешние (у Telegram число до 52 бит,
+      // у MAX и CRM свой вид), хранятся строкой. update_id события: число источника (bigint).
+      const externalIds = new Set([
+        'sites.metrika_counter_id',
+        'client_bots.messenger_bot_id',
+        'conversations.messenger_user_id',
+        'conversations.crm_chat_id',
+        'platform_updates.update_id',
+      ]);
       const ids = (await columns()).filter(
         (column) =>
           (column.column === 'id' || column.column.endsWith('_id')) &&
@@ -520,6 +544,15 @@ describe('схема продукта, роли и права', () => {
         site_keys: ['SELECT', 'INSERT'],
         visits: ['SELECT', 'INSERT'],
         widget_stats_daily: ['SELECT', 'INSERT'],
+        // TASK-024. UPDATE по колонкам: см. тесты ниже. Указатель вебхуков, чаты, визиты чатов
+        // и сообщения удаляются только каскадом.
+        client_bots: ['SELECT', 'INSERT', 'DELETE'],
+        bot_webhooks: ['SELECT', 'INSERT'],
+        site_bots: ['SELECT', 'INSERT', 'DELETE'],
+        conversations: ['SELECT', 'INSERT'],
+        conversation_visits: ['SELECT', 'INSERT'],
+        messages: ['SELECT', 'INSERT'],
+        platform_updates: ['SELECT', 'INSERT'],
       });
     });
 
@@ -590,6 +623,29 @@ describe('схема продукта, роли и права', () => {
       expect(await updatableColumns('user_accounts')).toEqual([]);
       expect(await updatableColumns('service_admins')).toEqual([]);
       expect(await updatableColumns('site_keys')).toEqual([]);
+      expect(await updatableColumns('bot_webhooks')).toEqual([]);
+    });
+
+    // TASK-024: аккаунт, мессенджер и номер бота в мессенджере не меняются никогда.
+    it('saas_app: UPDATE на client_bots только имя, токен, хеш секрета, статус, приветствие', async () => {
+      expect(await updatableColumns('client_bots')).toEqual([
+        'status',
+        'token_encrypted',
+        'username',
+        'webhook_secret_hash',
+        'welcome_text',
+      ]);
+    });
+
+    // TASK-024: событие не меняется, только отметка разбора и код сбоя.
+    it('saas_app: UPDATE на platform_updates только processed_at и error', async () => {
+      expect(await updatableColumns('platform_updates')).toEqual(['error', 'processed_at']);
+    });
+
+    it('saas_app: UPDATE на привязки, чаты, визиты чатов и сообщения не выдан', async () => {
+      for (const table of ['site_bots', 'conversations', 'conversation_visits', 'messages']) {
+        expect(await updatableColumns(table), table).toEqual([]);
+      }
     });
 
     it('флага администратора в users нет: он в таблице service_admins (Р-1, круг 2)', async () => {

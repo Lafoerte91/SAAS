@@ -1,0 +1,29 @@
+// Очередь фоновых задач (ТЗ 4, 10; TASK-024). Модули видят только эти типы,
+// сама очередь (pg-boss) подключается в db/queue.ts: модулям пакет pg-boss недоступен
+// по правилу Т-4 (eslint.config.js), как и драйвер базы.
+//
+// В данные задачи кладутся только номера (требование Т-12 docs/security/TASK-012.md):
+// очередь хранит задачи в своей схеме без RLS, тексты и токены туда не попадают.
+
+export type JobData = Record<string, string>;
+
+// Поставить задачу.
+export type JobQueue = {
+  send(name: string, data: JobData): Promise<void>;
+};
+
+// Задача в обработчике. retryCount: сколько повторов уже было (0 на первой попытке).
+export type QueuedJob = { data: unknown; retryCount: number };
+
+// Обработчик задач очереди. Бросил ошибку: задача будет повторена (до предела очереди).
+export type JobHandler = (job: QueuedJob) => Promise<void>;
+
+export type JobWorkers = {
+  work(name: string, handler: JobHandler): Promise<void>;
+};
+
+// Очередь разбора событий мессенджеров (ТЗ 10, шаг 6).
+export const PLATFORM_UPDATES_QUEUE = 'platform-updates';
+
+// «Повтор до 5 раз» (ТЗ 10): 5 повторов после первой попытки, всего 6 попыток.
+export const PLATFORM_UPDATES_RETRY_LIMIT = 5;

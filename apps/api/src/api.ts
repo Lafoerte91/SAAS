@@ -1,6 +1,9 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { HttpError } from './http-error.ts';
 import { registerAuthRoutes, type AuthSettings } from './modules/auth/routes.ts';
+import { registerBotRoutes } from './modules/bots/routes.ts';
+import { WEBHOOK_PREFIX, type BotsRuntime } from './modules/bots/runtime.ts';
+import { registerBotWebhookRoutes } from './modules/bots/webhook-routes.ts';
 import { registerSitesRoutes, WIDGET_SCRIPT_PATH } from './modules/sites/routes.ts';
 import { registerWidgetPublicRoutes, type WidgetLimits } from './modules/widget/public-routes.ts';
 import { registerWidgetRoutes } from './modules/widget/routes.ts';
@@ -15,6 +18,7 @@ import { registerWidgetScriptRoute } from './modules/widget/script-route.ts';
 // Исключение: публичные адреса скрипта виджета /api/widget/... (TASK-022). Они в отдельном
 // плагине со своей защитой (modules/widget/public-routes.ts): Origin сверяется с доменом
 // сайта, CORS только для него. Хуки плагина кабинета на них не действуют, и наоборот.
+// Так же отдельно вебхуки мессенджеров /api/webhooks/... (TASK-024, bots/webhook-routes.ts).
 
 export type ApiSettings = AuthSettings & {
   // Точный список значений Origin, с которых принимаются изменяющие запросы.
@@ -23,6 +27,9 @@ export type ApiSettings = AuthSettings & {
   widgetLimits?: Partial<WidgetLimits>;
   // Файл собранного скрипта виджета. Не задан: apps/widget/dist/widget.js (задают тесты).
   widgetScriptFile?: string;
+  // Боты клиента (TASK-024). Не заданы: боты выключены, список ботов работает,
+  // подключение отвечает 503 bots_disabled, вебхуков нет.
+  bots?: BotsRuntime;
 };
 
 // Методы, которые ничего не меняют. Остальные (POST, PUT, PATCH, DELETE и любые другие)
@@ -58,6 +65,7 @@ export function registerApi(app: FastifyInstance, settings: ApiSettings): void {
       registerAuthRoutes(api, settings);
       registerSitesRoutes(api, settings);
       registerWidgetRoutes(api);
+      registerBotRoutes(api, settings.bots);
     },
     { prefix: '/api' },
   );
@@ -67,6 +75,16 @@ export function registerApi(app: FastifyInstance, settings: ApiSettings): void {
     },
     { prefix: '/api/widget' },
   );
+  // Вебхуки мессенджеров (TASK-024): свой плагин, без cookie, Origin и CORS.
+  const bots = settings.bots;
+  if (bots !== undefined) {
+    app.register(
+      async (hooks) => {
+        registerBotWebhookRoutes(hooks, bots);
+      },
+      { prefix: WEBHOOK_PREFIX },
+    );
+  }
   // Файл скрипта виджета (TASK-023): свой плагин, хуки кабинета (no-store, Origin)
   // на него не действуют.
   app.register(async (script) => {

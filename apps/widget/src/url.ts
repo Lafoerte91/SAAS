@@ -8,3 +8,15 @@ export function parseUrl(value: string): URL | null {
     return null;
   }
 }
+
+// Адрес страницы без части после #. Почему: браузер эту часть на серверы не отправляет,
+// а некоторые входы кладут в неё токены (#access_token=...). Виджет её тоже не хранит
+// и не отправляет (security TASK-023, Л-1). Не адрес: строка как есть.
+export function withoutFragment(value: string): string {
+  const url = parseUrl(value);
+  if (url === null) {
+    return value;
+  }
+  url.hash = '';
+  return url.href;
+}

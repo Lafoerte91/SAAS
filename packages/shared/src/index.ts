@@ -47,6 +47,21 @@ export {
   type WidgetSettings,
 } from './widget-settings.ts';
 export {
+  botListResponseSchema,
+  botResponseSchema,
+  botSitesRequestSchema,
+  botStatuses,
+  botTokenSchema,
+  botWelcomeLimits,
+  clientBotSchema,
+  connectBotRequestSchema,
+  defaultWelcomeText,
+  updateBotRequestSchema,
+  welcomeTextSchema,
+  type BotListResponse,
+  type ClientBot,
+} from './bots.ts';
+export {
   botUsernameSchema,
   createVisitRequestSchema,
   createVisitResponseSchema,

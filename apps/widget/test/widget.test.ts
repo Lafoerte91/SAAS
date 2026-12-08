@@ -479,7 +479,7 @@ describe('переход в мессенджер', () => {
     expect(window.open).toHaveBeenCalledWith('', '_blank');
     // Вкладка бота не получает ссылку на страницу сайта.
     expect(tab.opener).toBeNull();
-    expect(tab.location.href).toBe(`https://t.me/shop_bot?start=${VISIT_CODE}`);
+    expect(tab.location.href).toBe(`https://t.me/shop_bot?start=v_${VISIT_CODE}`);
     const visit = calls.find((call) => call.url.endsWith('/visits'));
     expect(visit?.method).toBe('POST');
     expect(visit?.init.credentials).toBe('omit');
@@ -499,6 +499,25 @@ describe('переход в мессенджер', () => {
     });
     expect(goalsSent(ym)).toEqual(['bh_widget_open', 'bh_click_telegram']);
     expect(openWindowKind()).toBeNull();
+  });
+
+  // TASK-023 Л-1: часть адреса после # браузер на серверы не шлёт, в ней бывают токены входа.
+  it('адреса без #фрагмента: ни в localStorage, ни в запросе визита', async () => {
+    window.history.replaceState(null, '', '/?utm_source=ya#access_token=AAA&refresh_token=BBB');
+    const calls = stubServer();
+    stubMetrika();
+    stubNewTab();
+    await loadPage();
+    window.history.replaceState(null, '', '/catalog#access_token=CCC');
+    await clickTelegram();
+
+    const visit = calls.find((call) => call.url.endsWith('/visits'));
+    expect(visit?.body).toMatchObject({
+      landingUrl: 'https://site.test/?utm_source=ya',
+      pageUrl: 'https://site.test/catalog',
+    });
+    const stored = Object.keys(localStorage).map((key) => localStorage.getItem(key) ?? '');
+    expect(stored.join('')).not.toContain('access_token');
   });
 
   it('сервер не ответил или ошибся: переход к боту без кода', async () => {
@@ -532,7 +551,7 @@ describe('переход в мессенджер', () => {
     const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {});
     await clickTelegram();
     expect(open).not.toHaveBeenCalled();
-    expect(assign).toHaveBeenCalledWith(`https://t.me/shop_bot?start=${VISIT_CODE}`);
+    expect(assign).toHaveBeenCalledWith(`https://t.me/shop_bot?start=v_${VISIT_CODE}`);
 
     leavePage();
     document.body.replaceChildren();
@@ -540,7 +559,7 @@ describe('переход в мессенджер', () => {
     await loadPage();
     await clickTelegram();
     expect(open).toHaveBeenCalled();
-    expect(assign).toHaveBeenLastCalledWith(`https://t.me/shop_bot?start=${VISIT_CODE}`);
+    expect(assign).toHaveBeenLastCalledWith(`https://t.me/shop_bot?start=v_${VISIT_CODE}`);
   });
 
   it('ответ визита неверной формы: переход без кода', async () => {
