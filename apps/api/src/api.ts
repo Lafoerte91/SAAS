@@ -4,6 +4,7 @@ import { registerAuthRoutes, type AuthSettings } from './modules/auth/routes.ts'
 import { registerBotRoutes } from './modules/bots/routes.ts';
 import { WEBHOOK_PREFIX, type BotsRuntime } from './modules/bots/runtime.ts';
 import { registerBotWebhookRoutes } from './modules/bots/webhook-routes.ts';
+import { registerChatRoutes } from './modules/conversations/routes.ts';
 import { registerSitesRoutes, WIDGET_SCRIPT_PATH } from './modules/sites/routes.ts';
 import { registerWidgetPublicRoutes, type WidgetLimits } from './modules/widget/public-routes.ts';
 import { registerWidgetRoutes } from './modules/widget/routes.ts';
@@ -66,6 +67,7 @@ export function registerApi(app: FastifyInstance, settings: ApiSettings): void {
       registerSitesRoutes(api, settings);
       registerWidgetRoutes(api);
       registerBotRoutes(api, settings.bots);
+      registerChatRoutes(api, settings.bots);
     },
     { prefix: '/api' },
   );

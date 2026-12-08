@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import type { MessageContent, PlatformEvent } from '../platform.ts';
+import { botUsernameSchema } from '@saas/shared';
+import type { MessageContent, MessageSender, PlatformEvent } from '../platform.ts';
 
 // Разбор событий Telegram (TASK-024). Объекты Update, Message, PhotoSize, Document, Voice:
 // https://core.telegram.org/bots/api#update и #message. Всё, что пришло от Telegram,
@@ -17,17 +18,35 @@ export function telegramUpdateIdOf(payload: unknown): number | null {
 // Номера пользователя и чата до 52 бит (раздел User и Chat): в number помещаются точно.
 const fileSchema = z.looseObject({ file_id: z.string().min(1) });
 
+// Document.file_name необязательное (https://core.telegram.org/bots/api#document).
+const documentSchema = fileSchema.extend({ file_name: z.string().optional() });
+
+// User: first_name обязательное, last_name и username необязательные
+// (https://core.telegram.org/bots/api#user).
+const userSchema = z.looseObject({
+  id: z.number().int(),
+  is_bot: z.boolean(),
+  first_name: z.string().optional(),
+  last_name: z.string().optional(),
+  username: z.string().optional(),
+});
+
 const messageSchema = z.looseObject({
   chat: z.looseObject({ id: z.number().int(), type: z.string() }),
-  from: z.looseObject({ id: z.number().int(), is_bot: z.boolean() }).optional(),
+  from: userSchema.optional(),
   text: z.string().optional(),
   caption: z.string().optional(),
   photo: z.array(fileSchema).min(1).optional(),
-  document: fileSchema.optional(),
+  document: documentSchema.optional(),
   voice: fileSchema.optional(),
 });
 
 type TelegramMessage = z.infer<typeof messageSchema>;
+type TelegramUser = z.infer<typeof userSchema>;
+
+// Предел длины имени собеседника у нас. В документации предела нет; имя выводится в списке
+// чатов, длиннее 128 символов там не нужно.
+const MAX_NAME_LENGTH = 128;
 
 const messageUpdateSchema = z.looseObject({ message: messageSchema });
 
@@ -58,7 +77,23 @@ export function parseTelegramEvent(payload: unknown): PlatformEvent {
   if (message.chat.type !== 'private' || message.from === undefined || message.from.is_bot) {
     return { type: 'ignored' };
   }
-  return { type: 'message', chatId: String(message.chat.id), content: contentOf(message) };
+  return {
+    type: 'message',
+    chatId: String(message.chat.id),
+    sender: senderOf(message.from),
+    content: contentOf(message),
+  };
+}
+
+// Имя «имя фамилия» и ник. Ник не того вида (в документации: 5–32 символа A-Z a-z 0-9 _)
+// не сохраняется: в кабинете ник показывается как «@ник», лишнего там быть не должно.
+function senderOf(user: TelegramUser): MessageSender {
+  const parts = [user.first_name, user.last_name].filter(
+    (part): part is string => part !== undefined && part.trim() !== '',
+  );
+  const name = parts.join(' ').slice(0, MAX_NAME_LENGTH);
+  const username = botUsernameSchema.safeParse(user.username);
+  return { name: name === '' ? null : name, username: username.success ? username.data : null };
 }
 
 function contentOf(message: TelegramMessage): MessageContent {
@@ -73,7 +108,12 @@ function contentOf(message: TelegramMessage): MessageContent {
     return { type: 'photo', fileRef: largestPhoto.file_id, caption };
   }
   if (message.document !== undefined) {
-    return { type: 'document', fileRef: message.document.file_id, caption };
+    return {
+      type: 'document',
+      fileRef: message.document.file_id,
+      caption,
+      fileName: message.document.file_name ?? null,
+    };
   }
   if (message.voice !== undefined) {
     return { type: 'voice', fileRef: message.voice.file_id, caption };

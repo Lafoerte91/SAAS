@@ -44,6 +44,7 @@ describe('разбор сообщения посетителя', () => {
     expect(platform.parseEvent(update({ text: 'Здравствуйте, <b>есть</b> доставка?' }))).toEqual({
       type: 'message',
       chatId: '555000111',
+      sender: { name: 'Анна', username: null },
       content: { type: 'text', text: 'Здравствуйте, <b>есть</b> доставка?' },
     });
   });
@@ -52,6 +53,7 @@ describe('разбор сообщения посетителя', () => {
     expect(platform.parseEvent(update({ text: '/start v_AbCdEfGh12345678' }))).toEqual({
       type: 'message',
       chatId: '555000111',
+      sender: { name: 'Анна', username: null },
       content: { type: 'start', payload: 'v_AbCdEfGh12345678' },
     });
     expect(platform.parseEvent(update({ text: '/start' }))).toMatchObject({
@@ -81,10 +83,36 @@ describe('разбор сообщения посетителя', () => {
   it('файл и голосовое: file_id, подписи нет', () => {
     expect(
       platform.parseEvent(update({ document: { file_id: 'doc1', file_unique_id: 'd' } })),
-    ).toMatchObject({ content: { type: 'document', fileRef: 'doc1', caption: null } });
+    ).toMatchObject({
+      content: { type: 'document', fileRef: 'doc1', caption: null, fileName: null },
+    });
     expect(
       platform.parseEvent(update({ voice: { file_id: 'v1', file_unique_id: 'v', duration: 3 } })),
     ).toMatchObject({ content: { type: 'voice', fileRef: 'v1', caption: null } });
+  });
+
+  // TASK-025: имя файла (Document.file_name, https://core.telegram.org/bots/api#document).
+  it('файл с именем: имя сохраняется для строки «[файл: имя]»', () => {
+    const document = { file_id: 'doc2', file_unique_id: 'd', file_name: 'прайс <1>.pdf' };
+    expect(platform.parseEvent(update({ document }))).toMatchObject({
+      content: { type: 'document', fileRef: 'doc2', fileName: 'прайс <1>.pdf' },
+    });
+  });
+
+  // TASK-025: собеседник (User: first_name, last_name, username,
+  // https://core.telegram.org/bots/api#user).
+  it('собеседник: имя и фамилия через пробел, ник', () => {
+    const from = { id: 1, is_bot: false, first_name: 'Анна', last_name: 'Ли', username: 'anna_li' };
+    expect(platform.parseEvent(update({ text: 'x', from }))).toMatchObject({
+      sender: { name: 'Анна Ли', username: 'anna_li' },
+    });
+  });
+
+  it('ник не того вида не сохраняется; очень длинное имя обрезается', () => {
+    const from = { id: 1, is_bot: false, first_name: 'Я'.repeat(500), username: 'bad nick' };
+    const event = platform.parseEvent(update({ text: 'x', from }));
+    expect(event).toMatchObject({ sender: { username: null } });
+    expect(event.type === 'message' ? event.sender.name?.length : 0).toBe(128);
   });
 
   it('стикер, видео, анимация (у неё есть и document): «другое» с видом вложения', () => {

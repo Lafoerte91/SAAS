@@ -1,4 +1,4 @@
-import { and, eq, gt, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, sql } from 'drizzle-orm';
 import { generateVisitCode, visitCodeSchema, type VisitInput } from '@saas/shared';
 import { visits, type Transaction } from '../../db/index.ts';
 import { checkedId } from '../../ids.ts';
@@ -71,4 +71,52 @@ export async function findActiveVisit(
       ),
     );
   return row;
+}
+
+// Визит для кабинета (TASK-025, «Откуда пришёл»): поля как прислал посетитель.
+export type VisitDetails = {
+  id: string;
+  siteId: string;
+  clientIdYm: string | null;
+  utmSource: string | null;
+  utmMedium: string | null;
+  utmCampaign: string | null;
+  utmContent: string | null;
+  utmTerm: string | null;
+  yclid: string | null;
+  referrer: string | null;
+  landingUrl: string | null;
+  pageUrl: string;
+  createdAt: Date;
+};
+
+// Визиты по номерам внутри аккаунта. Код визита не отдаётся: кабинету он не нужен.
+export async function readVisits(
+  tx: Transaction,
+  accountId: string,
+  visitIds: string[],
+): Promise<VisitDetails[]> {
+  if (visitIds.length === 0) {
+    return [];
+  }
+  return tx
+    .select({
+      id: visits.id,
+      siteId: visits.siteId,
+      clientIdYm: visits.clientIdYm,
+      utmSource: visits.utmSource,
+      utmMedium: visits.utmMedium,
+      utmCampaign: visits.utmCampaign,
+      utmContent: visits.utmContent,
+      utmTerm: visits.utmTerm,
+      yclid: visits.yclid,
+      referrer: visits.referrer,
+      landingUrl: visits.landingUrl,
+      pageUrl: visits.pageUrl,
+      createdAt: visits.createdAt,
+    })
+    .from(visits)
+    .where(
+      and(eq(visits.accountId, checkedId(accountId)), inArray(visits.id, visitIds.map(checkedId))),
+    );
 }

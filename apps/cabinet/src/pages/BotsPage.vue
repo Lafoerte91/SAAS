@@ -69,6 +69,20 @@ function forgetBot(botId: string) {
   bots.value = bots.value.filter((item) => item.id !== botId);
 }
 
+// Сайт, отмеченный у одного бота, сервер снимает с другого бота того же мессенджера
+// (у сайта один бот Telegram). Поэтому после сохранения сайтов список берётся заново:
+// у других ботов не остаются устаревшие галочки (замечание reviewer TASK-024).
+const reloadError = ref('');
+
+async function reloadBots() {
+  reloadError.value = '';
+  try {
+    bots.value = (await fetchBots()).bots;
+  } catch (caught) {
+    reloadError.value = errorText(caught);
+  }
+}
+
 onMounted(load);
 </script>
 
@@ -81,6 +95,9 @@ onMounted(load);
       Подключение ботов сейчас выключено на сервере. Напишите в поддержку сервиса.
     </p>
     <p v-if="bots.length === 0">Ботов пока нет. Подключите первого по инструкции ниже.</p>
+    <p v-if="reloadError !== ''" class="error" role="alert" data-test="reload-error">
+      {{ reloadError }}
+    </p>
     <BotCard
       v-for="bot in bots"
       :key="bot.id"
@@ -88,6 +105,7 @@ onMounted(load);
       :sites="sortedSites"
       @changed="replaceBot"
       @deleted="forgetBot"
+      @sites-saved="reloadBots"
     />
 
     <h2>Подключить бота Telegram</h2>

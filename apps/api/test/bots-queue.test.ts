@@ -5,7 +5,12 @@ import { clientBotSchema } from '@saas/shared';
 import { conversations, messages } from '../src/db/index.ts';
 import { createQueue, type ServerQueue } from '../src/db/queue.ts';
 import { startUpdateWorker } from '../src/modules/conversations/process-update.ts';
-import { PLATFORM_UPDATES_QUEUE, PLATFORM_UPDATES_RETRY_LIMIT } from '../src/queue.ts';
+import {
+  PLATFORM_UPDATES_QUEUE,
+  PLATFORM_UPDATES_RETRY_LIMIT,
+  REPLY_MESSAGES_QUEUE,
+  REPLY_MESSAGES_RETRY_LIMIT,
+} from '../src/queue.ts';
 import { botsApp, cabinetCall, newOwner } from './helpers/bots-app.ts';
 import { FakeTelegram, newBotToken } from './helpers/fake-platform.ts';
 import { createProductTestDatabase, type ProductTestDatabase } from './helpers/product-database.ts';
@@ -38,6 +43,13 @@ describe('очередь разбора событий', () => {
     const created = await boss.getQueue(PLATFORM_UPDATES_QUEUE);
 
     expect(created?.retryLimit).toBe(PLATFORM_UPDATES_RETRY_LIMIT);
+  });
+
+  // TASK-025: очередь отправки ответов менеджера.
+  it('очередь ответов создана с повтором до 2 раз', async () => {
+    const created = await boss.getQueue(REPLY_MESSAGES_QUEUE);
+
+    expect(created?.retryLimit).toBe(REPLY_MESSAGES_RETRY_LIMIT);
   });
 
   it('событие из вебхука через pg-boss доходит до чата и сообщения', async () => {

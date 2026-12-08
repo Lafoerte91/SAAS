@@ -57,6 +57,20 @@
       "when": 1796711891780,
       "tag": "0007_bots_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1796717199993,
+      "tag": "0008_chats",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1796717204992,
+      "tag": "0009_chats_grants",
+      "breakpoints": true
     }
   ]
 }

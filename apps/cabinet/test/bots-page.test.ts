@@ -179,6 +179,43 @@ describe('страница «Боты»', () => {
     expect(wrapper.find('[data-test="sites-saved"]').exists()).toBe(true);
   });
 
+  // TASK-025 (замечание reviewer TASK-024): сайт, отмеченный у одного бота, снимается сервером
+  // с другого бота того же мессенджера. Список перезагружается, устаревших галочек нет.
+  it('после «Сохранить сайты» список ботов перезагружается', async () => {
+    const OTHER_BOT_ID = '67676767-6767-4767-8767-676767676767';
+    let current = [
+      bot({ siteIds: [SITE_ID] }),
+      bot({ id: OTHER_BOT_ID, username: 'Other_bot', siteIds: [] }),
+    ];
+    const requests = botsServer([], {
+      'GET /api/bots': () => ({ body: { bots: current, enabled: true } }),
+      [`PUT /api/bots/${OTHER_BOT_ID}/sites`]: () => {
+        current = [
+          bot({ siteIds: [] }),
+          bot({ id: OTHER_BOT_ID, username: 'Other_bot', siteIds: [SITE_ID] }),
+        ];
+        return { body: { bot: current[1] } };
+      },
+    });
+    const { wrapper } = await openApp('/bots');
+    const rows = () => wrapper.findAll('[data-test="bot-row"]');
+    const checked = (index: number) =>
+      rows()
+        [index]?.findAll<HTMLInputElement>('[data-test="bot-site"]')
+        .map((box) => box.element.checked);
+    // Сайты по алфавиту: other.ru, site.ru.
+    expect(checked(0)).toEqual([false, true]);
+
+    await rows()[1]?.findAll('[data-test="bot-site"]')[1]?.setValue(true);
+    await rows()[1]?.find('[data-test="save-sites"]').trigger('click');
+    await flushPromises();
+
+    expect(requests.filter((request) => request.path === '/api/bots')).toHaveLength(2);
+    expect(checked(0)).toEqual([false, false]);
+    expect(checked(1)).toEqual([false, true]);
+    expect(rows()[1]?.find('[data-test="sites-saved"]').exists()).toBe(true);
+  });
+
   it('приветствие: сохраняется текст; пустое не отправляется', async () => {
     const requests = botsServer([bot()], {
       [`PUT /api/bots/${BOT_ID}`]: (body) => ({ body: { bot: bot(body as Partial<ClientBot>) } }),

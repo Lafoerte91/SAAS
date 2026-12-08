@@ -274,8 +274,10 @@ describe('/start и визит', () => {
     expect(sends(s)).toEqual([
       { method: 'sendText', token: s.token, chatId: '555', text: '<b>Здравствуйте!</b>' },
     ]);
+    // TASK-025: строка /start со ссылкой на визит, затем приветствие.
     expect(await messagesOf(chat?.id ?? '')).toMatchObject([
-      { direction: 'out', type: 'text', text: '<b>Здравствуйте!</b>' },
+      { direction: 'in', type: 'start', text: null, visitId },
+      { direction: 'out', type: 'text', text: '<b>Здравствуйте!</b>', status: 'sent' },
     ]);
   });
 
@@ -365,7 +367,8 @@ describe('отправка приветствия: 429 и отозванный �
     expect(s.sleeps).toEqual([35_000]);
     expect(sends(s)).toHaveLength(2);
     const [chat] = await chatsOf(s.bot.id);
-    expect(await messagesOf(chat?.id ?? '')).toHaveLength(1);
+    // TASK-025: строка /start и приветствие.
+    expect(await messagesOf(chat?.id ?? '')).toHaveLength(2);
   });
 
   it('401 на отправке: бот disconnected, чат сохранён, задача не падает', async () => {

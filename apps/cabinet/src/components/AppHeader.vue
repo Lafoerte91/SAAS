@@ -42,6 +42,7 @@ async function onLogout() {
     <RouterLink to="/" class="service-name" data-test="service-name">{{ serviceName }}</RouterLink>
     <div class="account-switcher" data-test="account-switcher">
       <template v-if="session.me !== null">
+        <RouterLink to="/chats" class="nav-link" data-test="nav-chats">Чаты</RouterLink>
         <RouterLink to="/sites" class="nav-link" data-test="nav-sites">Сайты</RouterLink>
         <RouterLink to="/bots" class="nav-link" data-test="nav-bots">Боты</RouterLink>
         <select

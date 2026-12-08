@@ -3,6 +3,8 @@ import type { DatabaseSettings } from '../config.ts';
 import {
   PLATFORM_UPDATES_QUEUE,
   PLATFORM_UPDATES_RETRY_LIMIT,
+  REPLY_MESSAGES_QUEUE,
+  REPLY_MESSAGES_RETRY_LIMIT,
   type JobQueue,
   type JobWorkers,
 } from '../queue.ts';
@@ -26,9 +28,16 @@ const platformUpdatesQueue = {
   retryBackoff: true,
 };
 
+// Настройки очереди ответов менеджера (TASK-025): короткая пауза, ответ ждут в кабинете.
+const replyMessagesQueue = {
+  retryLimit: REPLY_MESSAGES_RETRY_LIMIT,
+  retryDelay: 5,
+};
+
 // Обёртка над уже запущенным pg-boss: тесты передают свой (на PGlite), сервер свой.
 export async function createQueue(boss: PgBoss): Promise<ServerQueue> {
   await boss.createQueue(PLATFORM_UPDATES_QUEUE, platformUpdatesQueue);
+  await boss.createQueue(REPLY_MESSAGES_QUEUE, replyMessagesQueue);
   return {
     async send(name, data) {
       await boss.send(name, data);

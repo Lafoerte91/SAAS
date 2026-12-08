@@ -314,6 +314,19 @@ describe('схема продукта, роли и права', () => {
       ]);
     });
 
+    it('строка /start ссылается на визит, SET NULL только для visit_id (TASK-025)', async () => {
+      const definitions = await rows<{ definition: string }>(sql`
+        select pg_get_constraintdef(oid) as definition from pg_constraint
+        where conname = 'messages_visit_fk'`);
+
+      expect(definitions).toEqual([
+        {
+          definition:
+            'FOREIGN KEY (account_id, visit_id) REFERENCES visits(account_id, id) ON DELETE SET NULL (visit_id)',
+        },
+      ]);
+    });
+
     it('ловит составную ссылку, где account_id стоит в паре не с account_id', async () => {
       await inRolledBackTransaction(database.db, async (tx) => {
         await tx.execute(sql`
@@ -642,10 +655,26 @@ describe('схема продукта, роли и права', () => {
       expect(await updatableColumns('platform_updates')).toEqual(['error', 'processed_at']);
     });
 
-    it('saas_app: UPDATE на привязки, чаты, визиты чатов и сообщения не выдан', async () => {
-      for (const table of ['site_bots', 'conversations', 'conversation_visits', 'messages']) {
+    it('saas_app: UPDATE на привязки и визиты чатов не выдан', async () => {
+      for (const table of ['site_bots', 'conversation_visits']) {
         expect(await updatableColumns(table), table).toEqual([]);
       }
+    });
+
+    // TASK-025: у чата меняются собеседник, время последнего сообщения и отметка просмотра;
+    // бот, посетитель и аккаунт нет.
+    it('saas_app: UPDATE на conversations только собеседник, время сообщения и просмотра', async () => {
+      expect(await updatableColumns('conversations')).toEqual([
+        'last_message_at',
+        'last_read_at',
+        'visitor_name',
+        'visitor_username',
+      ]);
+    });
+
+    // TASK-025: у сообщения меняются только статус доставки и код ошибки.
+    it('saas_app: UPDATE на messages только status и error', async () => {
+      expect(await updatableColumns('messages')).toEqual(['error', 'status']);
     });
 
     it('флага администратора в users нет: он в таблице service_admins (Р-1, круг 2)', async () => {

@@ -183,7 +183,8 @@ describe('повтор задачи с /start (рекомендация reviewer
 
     expect(sends(s)).toHaveLength(1);
     expect(await chatsOf(s.bot.id)).toHaveLength(1);
-    expect(await messagesOf(chat?.id ?? '')).toHaveLength(1);
+    // TASK-025: строка /start и приветствие.
+    expect(await messagesOf(chat?.id ?? '')).toHaveLength(2);
     expect((await visitsOfChat(chat?.id ?? '')).map((row) => row.visitId)).toEqual([visitId]);
   });
 
@@ -198,7 +199,8 @@ describe('повтор задачи с /start (рекомендация reviewer
 
     expect(sends(s)).toHaveLength(1);
     const [chat] = await chatsOf(s.bot.id);
-    expect(await messagesOf(chat?.id ?? '')).toHaveLength(1);
+    // TASK-025: строка /start и приветствие.
+    expect(await messagesOf(chat?.id ?? '')).toHaveLength(2);
   });
 
   it('Telegram повторил то же событие вебхуком после разбора: второго приветствия нет', async () => {
@@ -484,7 +486,11 @@ describe('отправка приветствия: ошибки Telegram', () =>
     expect(s.sleeps).toEqual([2000, 7000]);
     expect(sends(s)).toHaveLength(3);
     const [chat] = await chatsOf(s.bot.id);
-    expect(await messagesOf(chat?.id ?? '')).toMatchObject([{ direction: 'out' }]);
+    // TASK-025: строка /start, затем приветствие.
+    expect(await messagesOf(chat?.id ?? '')).toMatchObject([
+      { direction: 'in', type: 'start' },
+      { direction: 'out' },
+    ]);
     expect(await botStatus(s.bot.id)).toBe('active');
   });
 
@@ -499,7 +505,8 @@ describe('отправка приветствия: ошибки Telegram', () =>
     expect(s.sleeps).toEqual([]);
     expect(await botStatus(s.bot.id)).toBe('active');
     const [chat] = await chatsOf(s.bot.id);
-    expect(await messagesOf(chat?.id ?? '')).toEqual([]);
+    // TASK-025: только строка /start, исходящего нет.
+    expect(await messagesOf(chat?.id ?? '')).toMatchObject([{ direction: 'in', type: 'start' }]);
   });
 
   it('401: бот disconnected, кнопка Telegram пропадает из настроек виджета', async () => {

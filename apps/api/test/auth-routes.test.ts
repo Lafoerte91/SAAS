@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
 import { and, eq, sql } from 'drizzle-orm';
 import { buildApp } from '../src/app.ts';
@@ -18,6 +18,21 @@ import { createProductTestDatabase, type ProductTestDatabase } from './helpers/p
 
 // TASK-019: маршруты регистрации, подтверждения почты, входа, сброса пароля, сессий
 // и обёртка withMember. База: PGlite с ролями и миграциями продукта, письма: заглушка в памяти.
+
+// Обёртка над настоящим verify из argon2: запоминает хеши, по которым шла проверка пароля.
+// Сама проверка остаётся настоящей. Нужна тесту «нет почты: хеш всё равно считается»:
+// он проверяет факт расчёта argon2, а не время ответа (замер времени падал под нагрузкой).
+const argon2Verify = vi.hoisted(() => ({ hashes: [] as string[] }));
+vi.mock('@node-rs/argon2', async (importOriginal) => {
+  const original = await importOriginal<typeof import('@node-rs/argon2')>();
+  return {
+    ...original,
+    verify: (...args: Parameters<typeof original.verify>) => {
+      argon2Verify.hashes.push(String(args[0]));
+      return original.verify(...args);
+    },
+  };
+});
 
 const ORIGIN = 'https://cabinet.example.test';
 const PASSWORD = 'пароль-для-теста-1';
@@ -460,25 +475,37 @@ describe('POST /api/auth/login', () => {
     expect(setCookieOf(missing)).toBe('');
   });
 
-  it('нет почты: хеш всё равно считается (время сравнимо с неверным паролем)', async () => {
+  // Было: сравнение времени ответов (missing > wrong * 0.5), падало под нагрузкой машины
+  // (рекомендация 6 reviewer TASK-025). Стало: проверяется сам факт расчёта argon2 — тот же
+  // смысл («нет почты» тоже тратит время на argon2 verify), без зависимости от нагрузки.
+  it('нет почты: хеш всё равно считается (argon2 verify по фиктивному хешу, как при неверном пароле)', async () => {
     const test = newApp();
     const email = newEmail();
     await registerVerified(test, email);
 
-    async function median(payload: object): Promise<number> {
-      const times: number[] = [];
-      for (let attempt = 0; attempt < 3; attempt += 1) {
-        const started = performance.now();
-        await post(test.app, '/api/auth/login', payload);
-        times.push(performance.now() - started);
-      }
-      return times.sort((a, b) => a - b)[1] ?? 0;
-    }
-    const wrongTime = await median({ email, password: 'неверный-пароль' });
-    const missingTime = await median({ email: newEmail(), password: 'неверный-пароль' });
+    argon2Verify.hashes.length = 0;
+    const wrong = await post(test.app, '/api/auth/login', { email, password: 'неверный-пароль' });
+    const wrongHashes = [...argon2Verify.hashes];
+    argon2Verify.hashes.length = 0;
+    const missing = await post(test.app, '/api/auth/login', {
+      email: newEmail(),
+      password: 'неверный-пароль',
+    });
+    const missingHashes = [...argon2Verify.hashes];
 
-    // Без фиктивного хеша ответ «нет почты» быстрее в разы (нет argon2).
-    expect(missingTime).toBeGreaterThan(wrongTime * 0.5);
+    expect(wrong.statusCode).toBe(401);
+    expect(missing.statusCode).toBe(401);
+    // Неверный пароль: одна проверка argon2 по хешу пользователя.
+    expect(wrongHashes).toHaveLength(1);
+    // Нет почты: тоже ровно одна проверка argon2, по настоящему хешу argon2id
+    // с теми же параметрами (иначе время расчёта было бы другим), но не по хешу пользователя.
+    expect(missingHashes).toHaveLength(1);
+    const [missingHash = ''] = missingHashes;
+    const [wrongHash = ''] = wrongHashes;
+    expect(missingHash).toMatch(/^\$argon2id\$/);
+    expect(missingHash).not.toBe(wrongHash);
+    const params = (hash: string) => hash.split('$').slice(1, 4).join('$');
+    expect(params(missingHash)).toBe(params(wrongHash));
   });
 
   it('каждый вход: новая сессия; прежняя сессия из cookie удаляется', async () => {

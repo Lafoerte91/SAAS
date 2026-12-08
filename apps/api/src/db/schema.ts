@@ -303,9 +303,20 @@ export const conversations = pgTable(
     // CRM в первой версии нет (ТЗ 14.1): колонки по ТЗ 9, пока пустые.
     crmType: text('crm_type', { enum: ['bitrix24', 'amocrm'] }),
     crmChatId: text('crm_chat_id'),
+    // Имя и ник собеседника из последнего сообщения (TASK-025), если мессенджер их прислал.
+    // В ТЗ 9 этих колонок нет: ТЗ 7.6 требует показывать собеседника в списке чатов.
+    visitorName: text('visitor_name'),
+    visitorUsername: text('visitor_username'),
+    // Время последнего сообщения: по нему сортируется список чатов (TASK-025).
+    lastMessageAt: timestamptz('last_message_at').notNull().defaultNow(),
+    // Когда чат последний раз открывали в кабинете: входящие позже это «непрочитанные».
+    // Одна отметка на чат, а не на сотрудника (решение TASK-025).
+    lastReadAt: timestamptz('last_read_at'),
     createdAt: timestamptz('created_at').notNull().defaultNow(),
   },
   (table) => [
+    // Список чатов аккаунта по времени последнего сообщения, страницами (TASK-025).
+    index('conversations_last_message_idx').on(table.accountId, table.lastMessageAt, table.id),
     foreignKey({
       name: 'conversations_bot_fk',
       columns: [table.accountId, table.clientBotId],
@@ -367,12 +378,25 @@ export const messages = pgTable(
     conversationId: uuid('conversation_id').notNull(),
     direction: text('direction', { enum: ['in', 'out'] }).notNull(),
     // text, photo, document, voice; остальное other с текстом «[вложение: тип]».
-    type: text('type', { enum: ['text', 'photo', 'document', 'voice', 'other'] }).notNull(),
+    // start: посетитель начал чат командой /start (служебная строка истории, TASK-025).
+    type: text('type', {
+      enum: ['text', 'photo', 'document', 'voice', 'other', 'start'],
+    }).notNull(),
     text: text('text'),
     // Ссылка на файл в мессенджере (у Telegram file_id). Файл не скачивается.
     fileRef: text('file_ref'),
+    // Имя файла документа, если мессенджер его прислал (TASK-025: «[файл: имя]»).
+    fileName: text('file_name'),
     // Статус доставки в CRM (ТЗ 9). В первой версии CRM нет: пусто.
     crmStatus: text('crm_status'),
+    // Доставка исходящего посетителю (TASK-025): sending, sent, failed. У входящих пусто.
+    status: text('status', { enum: ['sending', 'sent', 'failed'] }),
+    // Постоянный код причины, если не доставлено (без текста мессенджера).
+    error: text('error', { enum: ['blocked', 'bot_disconnected', 'rate_limited', 'failed'] }),
+    // Ключ повтора ответа из кабинета: тот же ключ второй раз сообщение не создаёт.
+    clientKey: text('client_key'),
+    // У строки /start: визит, с которым пришёл посетитель.
+    visitId: uuid('visit_id'),
     createdAt: timestamptz('created_at').notNull().defaultNow(),
   },
   (table) => [
@@ -381,6 +405,15 @@ export const messages = pgTable(
       columns: [table.accountId, table.conversationId],
       foreignColumns: [conversations.accountId, conversations.id],
     }).onDelete('cascade'),
+    // Визит удалён вместе с сайтом: строка /start остаётся, ссылка обнуляется.
+    // В базе ON DELETE SET NULL (visit_id): список колонок дописан в миграцию руками,
+    // как у sessions_current_account_fk (иначе обнулился бы и account_id).
+    foreignKey({
+      name: 'messages_visit_fk',
+      columns: [table.accountId, table.visitId],
+      foreignColumns: [visits.accountId, visits.id],
+    }).onDelete('set null'),
+    unique('messages_client_key_unique').on(table.accountId, table.conversationId, table.clientKey),
     // История чата по времени (TASK-025).
     index('messages_conversation_created_idx').on(
       table.accountId,
@@ -390,8 +423,17 @@ export const messages = pgTable(
     check('messages_direction_check', sql`${table.direction} in ('in', 'out')`),
     check(
       'messages_type_check',
-      sql`${table.type} in ('text', 'photo', 'document', 'voice', 'other')`,
+      sql`${table.type} in ('text', 'photo', 'document', 'voice', 'other', 'start')`,
     ),
+    check(
+      'messages_status_check',
+      sql`${table.status} is null or ${table.status} in ('sending', 'sent', 'failed')`,
+    ),
+    check(
+      'messages_error_check',
+      sql`${table.error} is null or ${table.error} in ('blocked', 'bot_disconnected', 'rate_limited', 'failed')`,
+    ),
+    check('messages_client_key_check', sql`${table.clientKey} ~ '^[A-Za-z0-9_-]{16,64}$'`),
     accountIsolation('messages_account_isolation', table.accountId),
   ],
 );

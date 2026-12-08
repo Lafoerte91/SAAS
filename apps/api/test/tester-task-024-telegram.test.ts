@@ -31,6 +31,7 @@ describe('разбор: виды сообщений', () => {
     expect(offline.parseEvent(update({ text }))).toEqual({
       type: 'message',
       chatId: '42',
+      sender: { name: 'Анна', username: null },
       content: { type: 'text', text },
     });
   });

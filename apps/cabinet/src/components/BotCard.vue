@@ -5,10 +5,15 @@ import { deleteBot, disconnectBot, saveBotSites, saveWelcomeText } from '../api/
 import { errorText } from '../api/client.ts';
 
 // Один бот на странице «Боты» (TASK-024): статус, сайты, приветствие, отключение, удаление.
-// Изменения отдаёт странице событиями: changed (новая запись бота) и deleted (номер бота).
+// Изменения отдаёт странице событиями: changed (новая запись бота), deleted (номер бота)
+// и sitesSaved (сайты сохранены: у других ботов привязки могли смениться, TASK-025).
 
 const props = defineProps<{ bot: ClientBot; sites: Site[] }>();
-const emit = defineEmits<{ changed: [bot: ClientBot]; deleted: [botId: string] }>();
+const emit = defineEmits<{
+  changed: [bot: ClientBot];
+  deleted: [botId: string];
+  sitesSaved: [];
+}>();
 
 const welcome = ref(props.bot.welcomeText);
 const welcomeError = ref('');
@@ -58,6 +63,7 @@ function saveSites() {
   return run(async () => {
     emit('changed', await saveBotSites(props.bot.id, siteIds));
     sitesSaved.value = true;
+    emit('sitesSaved');
   });
 }
 

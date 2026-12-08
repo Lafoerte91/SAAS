@@ -5,6 +5,7 @@ import type { ServerQueue } from './db/queue.ts';
 import { MemoryMailer } from './modules/auth/mailer.ts';
 import type { BotsRuntime } from './modules/bots/runtime.ts';
 import { startUpdateWorker } from './modules/conversations/process-update.ts';
+import { startReplyWorker } from './modules/conversations/send-reply.ts';
 import { createTelegramPlatform } from './modules/platforms/telegram/client.ts';
 import { ConfigError, loadConfig, type Config } from './config.ts';
 import { startupFailureLine } from './startup-error.ts';
@@ -96,6 +97,7 @@ try {
   if (bots !== undefined) {
     const { runtime, queue } = bots;
     await startUpdateWorker(queue, { ...runtime, log: app.log });
+    await startReplyWorker(queue, { ...runtime, log: app.log });
     app.addHook('onClose', () => queue.stop());
   }
   await app.listen({ host: config.host, port: config.port });

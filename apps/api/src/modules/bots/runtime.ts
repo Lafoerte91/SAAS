@@ -24,6 +24,9 @@ export type BotLimits = {
   webhookByIp: RateLimit;
   // Запросы вебхука на одного бота.
   webhookByBot: RateLimit;
+  // Ответы менеджеров из кабинета на аккаунт (TASK-025). Каждый ответ это сообщение
+  // через бота клиента; у Telegram предел около 1 сообщения в секунду в один чат.
+  repliesPerAccount: RateLimit;
 };
 
 const MINUTE = 60_000;
@@ -32,6 +35,7 @@ export const defaultBotLimits: BotLimits = {
   connectsPerAccount: { limit: 10, windowMs: 60 * MINUTE },
   webhookByIp: { limit: 6000, windowMs: MINUTE },
   webhookByBot: { limit: 600, windowMs: MINUTE },
+  repliesPerAccount: { limit: 60, windowMs: MINUTE },
 };
 
 // Адрес вебхука бота: свой у каждого бота, с его номером (ТЗ 7.6).

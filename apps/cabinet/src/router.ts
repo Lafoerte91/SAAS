@@ -1,6 +1,8 @@
 import { createRouter, type RouteRecordRaw, type RouterHistory } from 'vue-router';
 import BotsPage from './pages/BotsPage.vue';
 import CabinetPage from './pages/CabinetPage.vue';
+import ChatPage from './pages/ChatPage.vue';
+import ChatsPage from './pages/ChatsPage.vue';
 import CheckEmailPage from './pages/CheckEmailPage.vue';
 import ForgotPasswordPage from './pages/ForgotPasswordPage.vue';
 import LoginPage from './pages/LoginPage.vue';
@@ -39,6 +41,14 @@ const routes: RouteRecordRaw[] = [
     props: true,
   },
   { path: '/bots', name: 'bots', component: BotsPage, meta: { requiresAuth: true } },
+  { path: '/chats', name: 'chats', component: ChatsPage, meta: { requiresAuth: true } },
+  {
+    path: '/chats/:chatId',
+    name: 'chat',
+    component: ChatPage,
+    meta: { requiresAuth: true },
+    props: true,
+  },
   { path: '/login', name: 'login', component: LoginPage },
   { path: '/register', name: 'register', component: RegisterPage },
   { path: '/check-email', name: 'check-email', component: CheckEmailPage },

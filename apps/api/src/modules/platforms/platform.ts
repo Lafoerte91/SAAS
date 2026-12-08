@@ -17,14 +17,19 @@ export type Webhook = { url: string; secret: string };
 export type MessageContent =
   | { type: 'start'; payload: string | null }
   | { type: 'text'; text: string }
-  | { type: 'photo' | 'document' | 'voice'; fileRef: string; caption: string | null }
+  | { type: 'photo' | 'voice'; fileRef: string; caption: string | null }
+  | { type: 'document'; fileRef: string; caption: string | null; fileName: string | null }
   | { type: 'other'; kind: string };
+
+// Собеседник: имя и ник, если мессенджер их прислал (TASK-025, для списка чатов).
+export type MessageSender = { name: string | null; username: string | null };
 
 // Событие после разбора. ignored: событие не про личное сообщение посетителя
 // (правка, группа, бот, неизвестный тип): по ТЗ 10 помечается обработанным.
 // chatId: номер личного чата посетителя с ботом, на него уходят ответы.
 export type PlatformEvent =
-  { type: 'message'; chatId: string; content: MessageContent } | { type: 'ignored' };
+  | { type: 'message'; chatId: string; sender: MessageSender; content: MessageContent }
+  | { type: 'ignored' };
 
 export interface BotPlatform {
   readonly platform: MessengerPlatform;
@@ -44,7 +49,8 @@ export type BotPlatforms = { telegram: BotPlatform };
 // - unauthorized: токен неверен или отозван (у Telegram 401; у getMe ещё 404);
 // - rate_limited: слишком часто (429), ждать retryAfterSeconds;
 // - unavailable: сеть, таймаут, ответ не той формы;
-// - rejected: мессенджер отказал по другой причине (errorCode, если есть).
+// - rejected: мессенджер отказал по другой причине (errorCode, если есть; у Telegram 403,
+//   когда посетитель заблокировал бота).
 export type PlatformErrorKind = 'unauthorized' | 'rate_limited' | 'unavailable' | 'rejected';
 
 // Ошибка площадки. Текст постоянный, без адреса запроса, токена и текста мессенджера:
