@@ -1,7 +1,8 @@
-import { and, eq, gt, inArray, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, lt, notInArray, sql } from 'drizzle-orm';
 import { generateVisitCode, visitCodeSchema, type VisitInput } from '@saas/shared';
 import { visits, type Transaction } from '../../db/index.ts';
 import { checkedId } from '../../ids.ts';
+import { linkedVisitIds } from '../conversations/linked-visits.ts';
 
 // Визиты (ТЗ 7.5, TASK-022). Таблица visits принадлежит этому модулю.
 
@@ -71,6 +72,36 @@ export async function findActiveVisit(
       ),
     );
   return row;
+}
+
+// Фоновая очистка (TASK-027): удалить до limit истёкших визитов аккаунта, кроме привязанных
+// к чатам. Возвращает, сколько удалено. Пачкой через подзапрос с LIMIT (у DELETE своего
+// LIMIT нет). То же правило стоит в политике базы visits_delete_expired_unlinked, и свежий
+// или привязанный визит она не даст удалить в любом случае. Здесь условие повторено, чтобы
+// привязанные визиты не занимали место в пачке: иначе пачка из одних привязанных
+// не удаляла бы ничего, и очистка стояла бы на месте.
+export async function deleteExpiredVisits(
+  tx: Transaction,
+  accountId: string,
+  limit: number,
+): Promise<number> {
+  const account = checkedId(accountId);
+  const batch = tx
+    .select({ id: visits.id })
+    .from(visits)
+    .where(
+      and(
+        eq(visits.accountId, account),
+        lt(visits.expiresAt, sql`now()`),
+        notInArray(visits.id, linkedVisitIds(tx, account)),
+      ),
+    )
+    .limit(limit);
+  const deleted = await tx
+    .delete(visits)
+    .where(and(eq(visits.accountId, account), inArray(visits.id, batch)))
+    .returning({ id: visits.id });
+  return deleted.length;
 }
 
 // Визит для кабинета (TASK-025, «Откуда пришёл»): поля как прислал посетитель.

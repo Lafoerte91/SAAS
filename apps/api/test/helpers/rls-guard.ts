@@ -54,6 +54,57 @@ export const tablesWithoutAccountPolicy: Readonly<Record<string, GuardException>
   },
 };
 
+// Ограничивающие политики удаления (TASK-027): у таблицы есть право DELETE для фоновой
+// очистки, а политика оставляет удалению только устаревшие строки. Ограничивающая политика
+// складывается с политикой аккаунта через AND, то есть доступ только сужает. Страж требует,
+// чтобы такая политика была ровно этой (имя, условие слово в слово, DELETE, saas_app):
+// пропала или ослаблена — право DELETE открыло бы удаление свежих строк.
+// Условие взято из pg_policies базы продукта (PGlite), не набрано по памяти.
+type RestrictiveDeletePolicy = { name: string; using: string; reason: string };
+
+export const restrictiveDeletePolicies: Readonly<Record<string, RestrictiveDeletePolicy>> = {
+  visits: {
+    name: 'visits_delete_expired_unlinked',
+    using:
+      '((expires_at < now()) AND (NOT (EXISTS ( SELECT 1\n   FROM conversation_visits\n' +
+      '  WHERE ((conversation_visits.account_id = visits.account_id) AND ' +
+      '(conversation_visits.visit_id = visits.id))))))',
+    reason: 'очистка: только истёкший визит, не привязанный к чату',
+  },
+  platform_updates: {
+    name: 'platform_updates_delete_old',
+    using: "(received_at < (now() - '30 days'::interval))",
+    reason: 'очистка: только сырое событие старше 30 дней (ТЗ 9)',
+  },
+};
+
+// Политика совпадает с записанной ограничивающей политикой удаления этой таблицы.
+function isListedRestrictivePolicy(table: string, policy: PolicyRow): boolean {
+  const listed = Object.hasOwn(restrictiveDeletePolicies, table)
+    ? restrictiveDeletePolicies[table]
+    : undefined;
+  const roles = rolesOf(policy);
+  return (
+    listed !== undefined &&
+    policy.name === listed.name &&
+    policy.permissive === 'RESTRICTIVE' &&
+    policy.command === 'DELETE' &&
+    roles.length === 1 &&
+    roles[0] === 'saas_app' &&
+    policy.using === listed.using &&
+    policy.check === null
+  );
+}
+
+// Записанная ограничивающая политика есть в базе ровно в своём виде.
+function problemsOfRestrictivePolicies(table: string, policies: PolicyRow[]): string[] {
+  if (!Object.hasOwn(restrictiveDeletePolicies, table)) {
+    return [];
+  }
+  const found = policies.some((policy) => isListedRestrictivePolicy(table, policy));
+  return found ? [] : [`${table}: нет ограничивающей политики удаления в записанном виде`];
+}
+
 // Точное условие политики в том виде, как его отдаёт pg_policies (qual и with_check).
 // Текст взят из pg_policies базы продукта (PGlite, PostgreSQL 18.7), не набран по памяти.
 // Почему сравнение на равенство, а не «содержит»: условие «... OR true» содержит нужный текст,
@@ -190,7 +241,11 @@ export async function findRlsProblems(db: Executor): Promise<string[]> {
       continue;
     }
     const own = policies.filter((policy) => policy.table === table.name);
-    problems.push(...problemsOfClientTable(table, own));
+    // Записанные ограничивающие политики удаления только сужают доступ, поэтому в счёт
+    // «ровно одна политика» не входят. Любая другая лишняя политика по-прежнему ловится.
+    const rest = own.filter((policy) => !isListedRestrictivePolicy(table.name, policy));
+    problems.push(...problemsOfClientTable(table, rest));
+    problems.push(...problemsOfRestrictivePolicies(table.name, own));
   }
   return problems;
 }

@@ -656,6 +656,41 @@ describe('предел частоты', () => {
     expect(codes).toEqual([404, 404, 429]);
   });
 
+  // TASK-027 (Л-1 security TASK-022): чтение настроек предел сайта не расходует и им
+  // не ограничено. Иначе посторонний с многих IP выбрал бы предел, и кнопка виджета
+  // не показалась бы настоящим посетителям. Предел по IP на настройки действует.
+  it('по ключу сайта: настройки не расходуют предел сайта и не упираются в него', async () => {
+    const app = newApp({ bySiteKey: { limit: 1, windowMs: minute } });
+    const { site } = await newSite(app, 'keyset.ru');
+    const origin = 'https://keyset.ru';
+
+    const settings: number[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      const response = await call(app, 'settings', site.siteKey, { origin, ip: `10.9.0.${i + 1}` });
+      settings.push(response.statusCode);
+    }
+    const load = await call(app, 'load', site.siteKey, { origin, ip: '10.9.1.1' });
+    const loadAgain = await call(app, 'load', site.siteKey, { origin, ip: '10.9.1.2' });
+    const settingsAfter = await call(app, 'settings', site.siteKey, { origin, ip: '10.9.1.3' });
+
+    expect(settings).toEqual([200, 200, 200, 200, 200]);
+    expect([load.statusCode, loadAgain.statusCode]).toEqual([204, 429]);
+    expect(settingsAfter.statusCode).toBe(200);
+  });
+
+  it('по IP: настройки ограничены пределом по IP', async () => {
+    const app = newApp({ byIp: { limit: 2, windowMs: minute } });
+    const { site } = await newSite(app, 'ipset.ru');
+    const origin = 'https://ipset.ru';
+
+    const codes: number[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      codes.push((await call(app, 'settings', site.siteKey, { origin })).statusCode);
+    }
+
+    expect(codes).toEqual([200, 200, 429]);
+  });
+
   it('по ключу сайта: сверх предела 429 с любых IP, другой сайт проходит', async () => {
     const app = newApp({ bySiteKey: { limit: 3, windowMs: minute } });
     const { site } = await newSite(app, 'key.ru');

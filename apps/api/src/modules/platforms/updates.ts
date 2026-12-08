@@ -1,4 +1,4 @@
-import { and, eq, isNull, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
 import { platformUpdates, type Transaction } from '../../db/index.ts';
 import { checkedId } from '../../ids.ts';
 
@@ -119,6 +119,34 @@ export async function markUpdateFailed(
   code: string,
 ): Promise<void> {
   await tx.update(platformUpdates).set({ error: code }).where(ownUpdate(accountId, updateId));
+}
+
+// Фоновая очистка (TASK-027): удалить до limit событий аккаунта старше 30 дней (ТЗ 9),
+// разобранных, неразобранных и с ошибкой. Возвращает, сколько удалено.
+// Срок 30 дней стоит и в политике базы platform_updates_delete_old: моложе она удалить
+// не даст. Менять срок только вместе с политикой (иначе пачка из строк, которые политика
+// не пускает, ничего бы не удаляла).
+export async function deleteOldUpdates(
+  tx: Transaction,
+  accountId: string,
+  limit: number,
+): Promise<number> {
+  const account = checkedId(accountId);
+  const batch = tx
+    .select({ id: platformUpdates.id })
+    .from(platformUpdates)
+    .where(
+      and(
+        eq(platformUpdates.accountId, account),
+        lt(platformUpdates.receivedAt, sql`now() - interval '30 days'`),
+      ),
+    )
+    .limit(limit);
+  const deleted = await tx
+    .delete(platformUpdates)
+    .where(and(eq(platformUpdates.accountId, account), inArray(platformUpdates.id, batch)))
+    .returning({ id: platformUpdates.id });
+  return deleted.length;
 }
 
 function ownUpdate(accountId: string, updateId: string) {

@@ -255,6 +255,56 @@ describe('вебхук: форма и повторы', () => {
     expect((await post(app, bot.id, secret, message(3))).statusCode).toBe(429);
   });
 
+  // TASK-027 (reviewer TASK-024, п. 5): предел на бота считается после проверки секрета.
+  // Иначе посторонний, знающий номер бота, выбрал бы его предел запросами без секрета,
+  // и настоящие события Telegram получали бы 429.
+  it('предел на бота: запросы с неверным секретом его не расходуют', async () => {
+    const runtime = fakeBotsRuntime({ webhookByBot: { limit: 1, windowMs: 60_000 } });
+    const app = open(runtime);
+    const { bot, secret } = await connectedBot(app, runtime);
+
+    const wrong: number[] = [];
+    for (let i = 0; i < 3; i += 1) {
+      wrong.push((await post(app, bot.id, 'wrong-secret', message(100 + i))).statusCode);
+    }
+    const missing = await post(app, bot.id, undefined, message(110));
+    const first = await post(app, bot.id, secret, message(111));
+    const second = await post(app, bot.id, secret, message(112));
+
+    expect(wrong).toEqual([401, 401, 401]);
+    expect(missing.statusCode).toBe(401);
+    expect([first.statusCode, second.statusCode]).toEqual([200, 429]);
+    expect((await updatesOf(bot.id)).map((row) => row.updateId)).toEqual([111]);
+  });
+
+  // TASK-027 (security TASK-024, п. 1): тело text/plain ограничено тем же пределом 256 КБ,
+  // что и JSON, а не общим пределом Fastify в 1 МБ.
+  it('тело text/plain больше 256 КБ: 413, ничего не записано', async () => {
+    const runtime = fakeBotsRuntime();
+    const app = open(runtime);
+    const { bot, secret } = await connectedBot(app, runtime);
+
+    const response = await post(app, bot.id, secret, 'я'.repeat(300_000), {
+      'content-type': 'text/plain',
+    });
+
+    expect(response.statusCode).toBe(413);
+    expect(await updatesOf(bot.id)).toEqual([]);
+  });
+
+  it('тело text/plain до 256 КБ принимается как раньше (JSON внутри разбирается)', async () => {
+    const runtime = fakeBotsRuntime();
+    const app = open(runtime);
+    const { bot, secret } = await connectedBot(app, runtime);
+
+    const response = await post(app, bot.id, secret, message(7), {
+      'content-type': 'text/plain',
+    });
+
+    expect(response.statusCode).toBe(200);
+    expect((await updatesOf(bot.id)).map((row) => row.updateId)).toEqual([7]);
+  });
+
   it('предел частоты по IP: 429 до базы', async () => {
     const runtime = fakeBotsRuntime({ webhookByIp: { limit: 1, windowMs: 60_000 } });
     const app = open(runtime);

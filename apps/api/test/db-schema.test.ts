@@ -8,6 +8,7 @@ import { createProductTestDatabase, type ProductTestDatabase } from './helpers/p
 import {
   clientTablesKeyedById,
   findRlsProblems,
+  restrictiveDeletePolicies,
   tablesWithoutAccountPolicy,
 } from './helpers/rls-guard.ts';
 
@@ -219,6 +220,62 @@ describe('схема продукта, роли и права', () => {
           'memberships: политика не FOR ALL TO saas_app',
           'memberships: USING и WITH CHECK не одинаковое условие по app.account_id',
         ]);
+      });
+    });
+
+    // TASK-027: ограничивающие политики удаления для фоновой очистки.
+    it('ограничивающие политики удаления записаны с причиной для таблиц со своим DELETE', () => {
+      expect(Object.keys(restrictiveDeletePolicies).sort()).toEqual(['platform_updates', 'visits']);
+      for (const policy of Object.values(restrictiveDeletePolicies)) {
+        expect(policy.reason.length).toBeGreaterThan(20);
+      }
+    });
+
+    it('ловит пропавшую ограничивающую политику удаления', async () => {
+      await inRolledBackTransaction(database.db, async (tx) => {
+        await tx.execute(sql`drop policy visits_delete_expired_unlinked on visits`);
+
+        expect(await findRlsProblems(tx)).toEqual([
+          'visits: нет ограничивающей политики удаления в записанном виде',
+        ]);
+      });
+    });
+
+    it('ловит ослабленное условие ограничивающей политики удаления', async () => {
+      await inRolledBackTransaction(database.db, async (tx) => {
+        await tx.execute(sql`drop policy platform_updates_delete_old on platform_updates`);
+        await tx.execute(sql`
+          create policy platform_updates_delete_old on platform_updates as restrictive
+          for delete to saas_app using (received_at < now() - interval '30 days' or true)`);
+
+        expect(await findRlsProblems(tx)).toEqual([
+          'platform_updates: политик 2, нужна ровно одна',
+          'platform_updates: нет ограничивающей политики удаления в записанном виде',
+        ]);
+      });
+    });
+
+    it('ловит разрешающую политику удаления под видом записанной (PERMISSIVE вместо RESTRICTIVE)', async () => {
+      await inRolledBackTransaction(database.db, async (tx) => {
+        await tx.execute(sql`drop policy visits_delete_expired_unlinked on visits`);
+        await tx.execute(sql`
+          create policy visits_delete_expired_unlinked on visits as permissive
+          for delete to saas_app using (true)`);
+
+        expect(await findRlsProblems(tx)).toEqual([
+          'visits: политик 2, нужна ровно одна',
+          'visits: нет ограничивающей политики удаления в записанном виде',
+        ]);
+      });
+    });
+
+    it('ограничивающая политика на таблице не из списка считается лишней', async () => {
+      await inRolledBackTransaction(database.db, async (tx) => {
+        await tx.execute(sql`
+          create policy messages_delete_old on messages as restrictive
+          for delete to saas_app using (created_at < now())`);
+
+        expect(await findRlsProblems(tx)).toEqual(['messages: политик 2, нужна ровно одна']);
       });
     });
   });
@@ -553,9 +610,11 @@ describe('схема продукта, роли и права', () => {
         sites: ['SELECT', 'INSERT', 'DELETE'],
         widget_settings: ['SELECT', 'INSERT'],
         // TASK-022. Указатель ключа удаляется только каскадом вместе с сайтом.
-        // Визиты пока только создаются и читаются. Счётчики меняются по колонкам (тест ниже).
+        // Счётчики меняются по колонкам (тест ниже).
+        // TASK-027: DELETE на визиты только для очистки, что удалять, решает политика
+        // visits_delete_expired_unlinked (страж RLS выше).
         site_keys: ['SELECT', 'INSERT'],
-        visits: ['SELECT', 'INSERT'],
+        visits: ['SELECT', 'INSERT', 'DELETE'],
         widget_stats_daily: ['SELECT', 'INSERT'],
         // TASK-024. UPDATE по колонкам: см. тесты ниже. Указатель вебхуков, чаты, визиты чатов
         // и сообщения удаляются только каскадом.
@@ -565,7 +624,8 @@ describe('схема продукта, роли и права', () => {
         conversations: ['SELECT', 'INSERT'],
         conversation_visits: ['SELECT', 'INSERT'],
         messages: ['SELECT', 'INSERT'],
-        platform_updates: ['SELECT', 'INSERT'],
+        // TASK-027: DELETE только для очистки, политика platform_updates_delete_old.
+        platform_updates: ['SELECT', 'INSERT', 'DELETE'],
       });
     });
 

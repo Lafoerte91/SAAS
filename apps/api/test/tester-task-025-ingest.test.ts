@@ -85,17 +85,19 @@ describe('собеседник', () => {
     expect(await onlyChat(s)).toMatchObject({ visitorName: 'Борис', visitorUsername: null });
   });
 
-  // Зафиксировано нынешнее поведение (рекомендация 2 reviewer): ник короче 5 символов
-  // (бывают 4-символьные коллекционные ники) не сохраняется; имя показывается.
-  it('ник из 4 символов: null, имя сохраняется', async () => {
+  // TASK-027 (рекомендация 2 reviewer TASK-025): бывают 4-символьные коллекционные ники,
+  // теперь они сохраняются; имя показывается как раньше.
+  it('ник из 4 символов: сохраняется, имя тоже', async () => {
     const s = await chatSetup(opened, database);
 
     await deliver(s, { text: 'привет' }, 557, { first_name: 'Ира', username: 'abcd' });
 
-    expect(await onlyChat(s)).toMatchObject({ visitorName: 'Ира', visitorUsername: null });
+    expect(await onlyChat(s)).toMatchObject({ visitorName: 'Ира', visitorUsername: 'abcd' });
   });
 
   it.each([
+    ['3 символа', 'abc', null],
+    ['4 символа', 'abcd', 'abcd'],
     ['5 символов', 'abcde', 'abcde'],
     ['32 символа', 'a'.repeat(32), 'a'.repeat(32)],
     ['33 символа', 'a'.repeat(33), null],

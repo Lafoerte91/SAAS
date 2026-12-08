@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { botUsernameSchema } from '@saas/shared';
 import type { MessageContent, MessageSender, PlatformEvent } from '../platform.ts';
 
 // Разбор событий Telegram (TASK-024). Объекты Update, Message, PhotoSize, Document, Voice:
@@ -21,8 +20,9 @@ const fileSchema = z.looseObject({ file_id: z.string().min(1) });
 // Document.file_name необязательное (https://core.telegram.org/bots/api#document).
 const documentSchema = fileSchema.extend({ file_name: z.string().optional() });
 
-// User: first_name обязательное, last_name и username необязательные
-// (https://core.telegram.org/bots/api#user).
+// User: по документации first_name обязательное, last_name и username необязательные
+// (https://core.telegram.org/bots/api#user). У нас first_name тоже необязательное:
+// событие без имени не должно теряться, имя тогда просто не показывается.
 const userSchema = z.looseObject({
   id: z.number().int(),
   is_bot: z.boolean(),
@@ -85,14 +85,20 @@ export function parseTelegramEvent(payload: unknown): PlatformEvent {
   };
 }
 
-// Имя «имя фамилия» и ник. Ник не того вида (в документации: 5–32 символа A-Z a-z 0-9 _)
-// не сохраняется: в кабинете ник показывается как «@ник», лишнего там быть не должно.
+// Ник собеседника: 4–32 символа A-Z a-z 0-9 _. В Bot API формат ника не описан, правило
+// взято из общих правил Telegram (обычно от 5 символов) с запасом на 4-символьные
+// коллекционные ники (TASK-027, рекомендация reviewer TASK-025). Почему не botUsernameSchema:
+// у ботов ник от 5 символов, а у людей бывает и 4.
+const visitorUsernameSchema = z.string().regex(/^[A-Za-z0-9_]{4,32}$/);
+
+// Имя «имя фамилия» и ник. Ник не того вида не сохраняется: в кабинете ник показывается
+// как «@ник», лишнего там быть не должно.
 function senderOf(user: TelegramUser): MessageSender {
   const parts = [user.first_name, user.last_name].filter(
     (part): part is string => part !== undefined && part.trim() !== '',
   );
   const name = parts.join(' ').slice(0, MAX_NAME_LENGTH);
-  const username = botUsernameSchema.safeParse(user.username);
+  const username = visitorUsernameSchema.safeParse(user.username);
   return { name: name === '' ? null : name, username: username.success ? username.data : null };
 }
 

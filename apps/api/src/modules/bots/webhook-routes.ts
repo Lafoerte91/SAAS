@@ -17,6 +17,9 @@ import { defaultBotLimits, type BotsRuntime } from './runtime.ts';
 // 1. Номер бота из адреса → аккаунт по указателю bot_webhooks (withoutAccount).
 // 2. Под аккаунтом бота: заголовок X-Telegram-Bot-Api-Secret-Token сверяется с хешем
 //    секрета за постоянное время. Нет бота, нет заголовка, не совпал: 401.
+//    Секрет верный: предел частоты на бота (сверх него 429). Почему после секрета (TASK-027):
+//    запросы без секрета не расходуют предел бота, и посторонний, знающий номер бота,
+//    не закроет им настоящие события Telegram. До секрета действует только предел по IP.
 //    Бот отключён: 200 без записи (Telegram не повторяет, событие не нужно).
 // 3. Общая форма (объект с update_id). Не прошла: запись в журнал и 200, чтобы Telegram
 //    не повторял заведомо негодное.
@@ -34,7 +37,7 @@ const paramsSchema = z.object({ botId: z.uuid() });
 
 const unauthorized = () => new HttpError(401, 'unauthorized');
 
-type Check = 'unauthorized' | 'ignored' | 'invalid' | SavedUpdate;
+type Check = 'unauthorized' | 'limited' | 'ignored' | 'invalid' | SavedUpdate;
 
 export function registerBotWebhookRoutes(hooks: FastifyInstance, runtime: BotsRuntime): void {
   const byIp = new RateLimiter(runtime.limits?.webhookByIp ?? defaultBotLimits.webhookByIp);
@@ -42,12 +45,16 @@ export function registerBotWebhookRoutes(hooks: FastifyInstance, runtime: BotsRu
 
   // Тело читается строкой: JSON разбирается после проверки секрета. Почему: негодный JSON
   // от Fastify дал бы 400, и Telegram повторял бы его; по ТЗ 10 негодное получает 200.
-  // Парсер действует только внутри этого плагина.
-  hooks.addContentTypeParser(
-    'application/json',
-    { parseAs: 'string', bodyLimit: BODY_LIMIT },
-    (_request, body, done) => done(null, body),
-  );
+  // Парсеры действуют только внутри этого плагина. text/plain со своим пределом 256 КБ
+  // (TASK-027, security TASK-024): встроенный парсер Fastify читал бы до 1 МБ ещё до
+  // проверки секрета. Остальные типы тела Fastify отклоняет сам (415).
+  for (const contentType of ['application/json', 'text/plain']) {
+    hooks.addContentTypeParser(
+      contentType,
+      { parseAs: 'string', bodyLimit: BODY_LIMIT },
+      (_request, body, done) => done(null, body),
+    );
+  }
 
   // Предел по IP до всего остального, в том числе до чтения тела и базы.
   hooks.addHook('onRequest', async (request) => {
@@ -67,15 +74,14 @@ export function registerBotWebhookRoutes(hooks: FastifyInstance, runtime: BotsRu
     if (accountId === undefined) {
       throw unauthorized();
     }
-    // Ключ предела: номер существующего бота, случайные номера память не забивают.
-    if (!byBot.take(botId)) {
-      throw new HttpError(429, 'too_many_requests');
-    }
     const check = await withAccount(accountId, (tx) =>
-      receive(tx, runtime, { accountId, botId, secret: secret.data, body: request.body }),
+      receive(tx, runtime, byBot, { accountId, botId, secret: secret.data, body: request.body }),
     );
     if (check === 'unauthorized') {
       throw unauthorized();
+    }
+    if (check === 'limited') {
+      throw new HttpError(429, 'too_many_requests');
     }
     if (check === 'invalid') {
       logInvalid(request, botId);
@@ -89,10 +95,19 @@ export function registerBotWebhookRoutes(hooks: FastifyInstance, runtime: BotsRu
 
 type Incoming = { accountId: string; botId: string; secret: string; body: unknown };
 
-async function receive(tx: Transaction, runtime: BotsRuntime, incoming: Incoming): Promise<Check> {
+async function receive(
+  tx: Transaction,
+  runtime: BotsRuntime,
+  byBot: RateLimiter,
+  incoming: Incoming,
+): Promise<Check> {
   const bot = await readWebhookCheck(tx, incoming.accountId, incoming.botId);
   if (bot === undefined || !secretMatches(incoming.secret, bot.webhookSecretHash)) {
     return 'unauthorized';
+  }
+  // Ключ предела: номер существующего бота, и только после верного секрета.
+  if (!byBot.take(incoming.botId)) {
+    return 'limited';
   }
   if (bot.status !== 'active') {
     return 'ignored';

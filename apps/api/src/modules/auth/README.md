@@ -5,10 +5,11 @@
 - `routes.ts`: маршруты `/api/auth/*`, `GET /api/me`, `POST /api/me/current-account`.
 - `with-member.ts`: обёртка `withMember` для будущих маршрутов кабинета (сессия, членство, роль).
 - `current-session.ts`: сессия запроса из cookie.
-- `sessions.ts`: cookie и строки таблицы `sessions`.
-- `email-tokens.ts`: одноразовые ссылки из писем.
+- `sessions.ts`: cookie и строки таблицы `sessions`; очистка истёкших (TASK-027).
+- `email-tokens.ts`: одноразовые ссылки из писем; очистка использованных и истёкших старше 7 дней (TASK-027).
 - `password.ts`: хеш argon2id.
 - `rate-limiter.ts`: ограничение частоты в памяти процесса.
+- `session-rate-limit.ts`: общий предел запросов кабинета на сессию (TASK-027).
 - `mailer.ts`, `letters.ts`: отправка писем (пока заглушка в памяти) и их тексты.
 - `dev-letters.ts`: маршрут разработки `GET /api/dev/letters` (письма заглушки), только при `DEV_LETTERS=true` и не при `NODE_ENV=production` (TASK-020).
 

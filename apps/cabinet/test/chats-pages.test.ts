@@ -255,6 +255,41 @@ describe('страница чата', () => {
     expect(link.attributes('rel')).toBe('noopener noreferrer');
   });
 
+  // TASK-027 (security TASK-025, п. 4): текст ссылки и href из одного разобранного адреса.
+  // Кириллический домен виден читаемым, а href ведёт на тот же адрес (punycode).
+  it('ссылка: текст и href это один адрес; кириллический домен читаемый', async () => {
+    server({
+      [`GET /api/chats/${CHAT_ID}`]: () => ({
+        body: {
+          chat: chat(),
+          botActive: true,
+          visits: [
+            visit({
+              landingUrl: 'https://Пример.РФ/каталог?q=1',
+              pageUrl: 'HTTPS://SITE.ru:443/a/../b',
+              referrer: 'https://xn--e1afmkfd.xn--p1ai/',
+            }),
+          ],
+        },
+      }),
+    });
+    const { wrapper } = await openApp(`/chats/${CHAT_ID}`);
+
+    const links = wrapper.findAll('[data-test="visit"] a');
+    const pairs = links.map((link) => [link.text(), link.attributes('href')]);
+    expect(pairs).toEqual([
+      [
+        'https://пример.рф/%D0%BA%D0%B0%D1%82%D0%B0%D0%BB%D0%BE%D0%B3?q=1',
+        'https://xn--e1afmkfd.xn--p1ai/%D0%BA%D0%B0%D1%82%D0%B0%D0%BB%D0%BE%D0%B3?q=1',
+      ],
+      ['https://site.ru/b', 'https://site.ru/b'],
+      ['https://пример.рф/', 'https://xn--e1afmkfd.xn--p1ai/'],
+    ]);
+    for (const [text, href] of pairs) {
+      expect(new URL(text ?? '').href).toBe(href);
+    }
+  });
+
   it('адрес javascript: и разметка в адресах и метках: только текст, не ссылка', async () => {
     const evil = 'javascript:alert(1)';
     server({
@@ -440,6 +475,34 @@ describe('ответ из чата', () => {
     await flushPromises();
 
     expect(wrapper.find('[data-test="reply-error"]').text()).toContain('Бот отключён');
+  });
+
+  // TASK-027: общий предел запросов кабинета. 429 показывается своим текстом, вход не нужен.
+  it('ответ 429: свой текст, страница чата остаётся, на вход не уводит', async () => {
+    server({
+      [`POST /api/chats/${CHAT_ID}/messages`]: () => ({
+        status: 429,
+        body: { error: 'too_many_requests' },
+      }),
+    });
+    const { wrapper, router } = await openApp(`/chats/${CHAT_ID}`);
+
+    await wrapper.find('[data-test="reply-text"]').setValue('Ответ');
+    await wrapper.find('[data-test="reply-form"]').trigger('submit');
+    await flushPromises();
+
+    expect(wrapper.find('[data-test="reply-error"]').text()).toContain('Подождите');
+    expect(router.currentRoute.value.path).toBe(`/chats/${CHAT_ID}`);
+  });
+
+  it('чат не загрузился из-за 429: свой текст, на вход не уводит', async () => {
+    server({
+      [`GET /api/chats/${CHAT_ID}`]: () => ({ status: 429, body: { error: 'too_many_requests' } }),
+    });
+    const { wrapper, router } = await openApp(`/chats/${CHAT_ID}`);
+
+    expect(wrapper.find('[data-test="page-error"]').text()).toContain('Подождите');
+    expect(router.currentRoute.value.path).toBe(`/chats/${CHAT_ID}`);
   });
 
   it('пустой текст не отправляется', async () => {

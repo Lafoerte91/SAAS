@@ -1,0 +1,4 @@
+-- Фоновая очистка (TASK-027): ограничивающие политики удаления. Файл создан drizzle-kit generate.
+-- Права DELETE роли приложения: 0011_cleanup_grants.sql.
+CREATE POLICY "platform_updates_delete_old" ON "platform_updates" AS RESTRICTIVE FOR DELETE TO "saas_app" USING ("platform_updates"."received_at" < now() - interval '30 days');--> statement-breakpoint
+CREATE POLICY "visits_delete_expired_unlinked" ON "visits" AS RESTRICTIVE FOR DELETE TO "saas_app" USING ("visits"."expires_at" < now() and not exists (select 1 from "conversation_visits" where "conversation_visits"."account_id" = "visits"."account_id" and "conversation_visits"."visit_id" = "visits"."id"));

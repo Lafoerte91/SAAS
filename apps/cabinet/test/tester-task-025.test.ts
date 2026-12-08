@@ -192,7 +192,9 @@ describe('разметка от посетителя выводится текс
     const link = block.find('a');
     expect(link.exists()).toBe(true);
     expect(link.attributes('href')).not.toContain('<');
-    expect(link.text()).toBe(`https://site.ru/?q=${XSS}`);
+    // TASK-027: текст ссылки это тот же разобранный адрес, что и href (разметка закодирована).
+    expect(link.text()).toBe(link.attributes('href'));
+    expect(link.text()).not.toContain('<');
   });
 });
 

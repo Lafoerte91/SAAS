@@ -22,6 +22,12 @@ export type JobWorkers = {
   work(name: string, handler: JobHandler): Promise<void>;
 };
 
+// Ставить задачу по расписанию (cron, время UTC). Повторный вызов с тем же именем
+// заменяет расписание, а не добавляет второе: сервер вызывает его при каждом запуске.
+export type JobScheduler = {
+  schedule(name: string, cron: string): Promise<void>;
+};
+
 // Очередь разбора событий мессенджеров (ТЗ 10, шаг 6).
 export const PLATFORM_UPDATES_QUEUE = 'platform-updates';
 
@@ -36,3 +42,11 @@ export const REPLY_MESSAGES_QUEUE = 'reply-messages';
 // у сообщения сама и не бросает. Почему мало: каждая попытка после сбоя может
 // отправить сообщение повторно, если сбой случился уже после отправки.
 export const REPLY_MESSAGES_RETRY_LIMIT = 2;
+
+// Фоновая очистка устаревших строк (TASK-027): сессии, ссылки из писем, визиты, сырые события.
+export const CLEANUP_QUEUE = 'cleanup';
+
+// Раз в час, в 17 минут (cron, UTC). Почему раз в час, а не раз в сутки: проход удаляет
+// не больше заданного числа строк, и при частом запуске каждая пачка небольшая.
+// Почему не ровно в начале часа: туда обычно ставят свои задачи и другие службы.
+export const CLEANUP_SCHEDULE = '17 * * * *';

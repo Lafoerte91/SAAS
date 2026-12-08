@@ -6,6 +6,8 @@ import { conversations, messages } from '../src/db/index.ts';
 import { createQueue, type ServerQueue } from '../src/db/queue.ts';
 import { startUpdateWorker } from '../src/modules/conversations/process-update.ts';
 import {
+  CLEANUP_QUEUE,
+  CLEANUP_SCHEDULE,
   PLATFORM_UPDATES_QUEUE,
   PLATFORM_UPDATES_RETRY_LIMIT,
   REPLY_MESSAGES_QUEUE,
@@ -50,6 +52,35 @@ describe('очередь разбора событий', () => {
     const created = await boss.getQueue(REPLY_MESSAGES_QUEUE);
 
     expect(created?.retryLimit).toBe(REPLY_MESSAGES_RETRY_LIMIT);
+  });
+
+  // TASK-027: очистка. exclusive: в очереди не больше одной задачи, ждущей или идущей,
+  // поэтому два прохода очистки одновременно не идут.
+  it('очередь очистки создана с политикой exclusive, без повторов', async () => {
+    const created = await boss.getQueue(CLEANUP_QUEUE);
+
+    expect(created?.policy).toBe('exclusive');
+    expect(created?.retryLimit).toBe(0);
+  });
+
+  it('очистка: вторая задача, пока первая ждёт, не ставится', async () => {
+    const first = await boss.send(CLEANUP_QUEUE, {});
+    const second = await boss.send(CLEANUP_QUEUE, {});
+
+    expect(first).toEqual(expect.any(String));
+    expect(second).toBeNull();
+    await boss.deleteJob(CLEANUP_QUEUE, String(first));
+  });
+
+  it('расписание очистки записывается в pg-boss; повторный вызов не добавляет второе', async () => {
+    await queue.schedule(CLEANUP_QUEUE, CLEANUP_SCHEDULE);
+    await queue.schedule(CLEANUP_QUEUE, CLEANUP_SCHEDULE);
+
+    const schedules = await boss.getSchedules(CLEANUP_QUEUE);
+
+    expect(schedules.map((schedule) => [schedule.name, schedule.cron])).toEqual([
+      [CLEANUP_QUEUE, CLEANUP_SCHEDULE],
+    ]);
   });
 
   it('событие из вебхука через pg-boss доходит до чата и сообщения', async () => {

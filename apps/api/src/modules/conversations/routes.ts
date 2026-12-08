@@ -15,7 +15,7 @@ import { findBot } from '../bots/client-bots.ts';
 import { defaultBotLimits, type BotsRuntime } from '../bots/runtime.ts';
 import { botOfChat, listChats, listMessages, markChatRead, readChat } from './chats.ts';
 import { parseCursor } from './cursor.ts';
-import { createReply, finishReply } from './replies.ts';
+import { createReply, findReply, finishReply } from './replies.ts';
 
 // Маршруты чатов в кабинете (ТЗ 7.5, 7.6, 7.10, решение В-11; TASK-025). Внутри /api
 // (src/api.ts): там проверка Origin у изменяющих запросов и Cache-Control: no-store.
@@ -83,9 +83,14 @@ export function registerChatRoutes(api: FastifyInstance, runtime: BotsRuntime | 
 // Ответ менеджера (решение В-11). Порядок:
 // 1. Тело по схеме: текст 1–4096 символов, ключ повтора. Номер чата только из адреса,
 //    чат Telegram (chat_id) только из базы своего аккаунта.
-// 2. Чат своего аккаунта, предел частоты на аккаунт, бот подключён.
-// 3. Сообщение «отправляется» в базе (тот же ключ повтора: уже записанное, ответ 200).
-// 4. Задача очереди: отправит фоновый обработчик (send-reply.ts).
+// 2. Чат своего аккаунта.
+// 3. Тот же ключ повтора уже записан: это повтор того же ответа, ответ 200 с уже записанным
+//    сообщением. Предел не расходуется, бот не проверяется (TASK-027): повтор после сбоя сети
+//    не должен ни упираться в предел, ни получать 409, если бота отключили после отправки.
+// 4. Предел частоты на аккаунт, бот подключён.
+// 5. Сообщение «отправляется» в базе. Гонка двух одинаковых запросов: вставка с тем же ключом
+//    ничего не создаёт (ON CONFLICT), второй получает уже записанное, ответ 200.
+// 6. Задача очереди: отправит фоновый обработчик (send-reply.ts).
 async function sendReply(
   request: FastifyRequest,
   reply: FastifyReply,
@@ -101,6 +106,10 @@ async function sendReply(
     const botId = await botOfChat(tx, member.accountId, chatId);
     if (botId === undefined) {
       throw notFound();
+    }
+    const repeated = await findReply(tx, member.accountId, chatId, body.clientKey);
+    if (repeated !== undefined) {
+      return { message: repeated, created: false, accountId: member.accountId };
     }
     // Внутри работы: ключ предела это аккаунт из сессии, он известен только здесь.
     if (!limiter.take(member.accountId)) {

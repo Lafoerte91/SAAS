@@ -1,6 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { HttpError } from './http-error.ts';
+import type { RateLimit } from './modules/auth/rate-limiter.ts';
 import { registerAuthRoutes, type AuthSettings } from './modules/auth/routes.ts';
+import { sessionRateLimitHook } from './modules/auth/session-rate-limit.ts';
 import { registerBotRoutes } from './modules/bots/routes.ts';
 import { WEBHOOK_PREFIX, type BotsRuntime } from './modules/bots/runtime.ts';
 import { registerBotWebhookRoutes } from './modules/bots/webhook-routes.ts';
@@ -13,7 +15,8 @@ import { registerWidgetScriptRoute } from './modules/widget/script-route.ts';
 // Маршруты для кабинета под общим префиксом /api (ТЗ 4.1). /health остаётся без префикса.
 // Здесь же защита, общая для всех маршрутов /api:
 // - проверка заголовка Origin у изменяющих запросов (ТЗ 11, требование 16);
-// - Cache-Control: no-store: ответы с данными пользователя не сохраняются в кэше браузера и прокси.
+// - Cache-Control: no-store: ответы с данными пользователя не сохраняются в кэше браузера и прокси;
+// - общий предел частоты запросов на сессию (TASK-027, auth/session-rate-limit.ts).
 // CORS не включается: кабинет и API на одном адресе, чужим сайтам ответы читать не нужно.
 //
 // Исключение: публичные адреса скрипта виджета /api/widget/... (TASK-022). Они в отдельном
@@ -24,6 +27,8 @@ import { registerWidgetScriptRoute } from './modules/widget/script-route.ts';
 export type ApiSettings = AuthSettings & {
   // Точный список значений Origin, с которых принимаются изменяющие запросы.
   origins: string[];
+  // Общий предел запросов кабинета на сессию. Не задан: значение по умолчанию (задают тесты).
+  cabinetLimit?: RateLimit;
   // Пределы частоты адресов виджета. Не заданы: значения по умолчанию (задают тесты).
   widgetLimits?: Partial<WidgetLimits>;
   // Файл собранного скрипта виджета. Не задан: apps/widget/dist/widget.js (задают тесты).
@@ -59,6 +64,7 @@ export function registerApi(app: FastifyInstance, settings: ApiSettings): void {
   app.register(
     async (api) => {
       api.addHook('onRequest', originGuard(settings.origins));
+      api.addHook('onRequest', sessionRateLimitHook(settings.cabinetLimit));
       api.addHook('onSend', async (_request, reply, payload) => {
         reply.header('cache-control', 'no-store');
         return payload;

@@ -107,6 +107,18 @@ export async function readAccountTimezone(
   return row?.timezone;
 }
 
+// Номера всех аккаунтов, где есть участники (TASK-027): по ним фоновая очистка проходит
+// аккаунт за аккаунтом через withAccount, то есть под политикой RLS. Берутся из указателя
+// user_accounts (без политики, только номера), поэтому tx: работа withoutAccount.
+// Известный предел: аккаунт без единого участника сюда не попадает и не чистится.
+export async function listAccountIds(tx: Transaction): Promise<string[]> {
+  const rows = await tx
+    .selectDistinct({ accountId: userAccounts.accountId })
+    .from(userAccounts)
+    .orderBy(userAccounts.accountId);
+  return rows.map((row) => row.accountId);
+}
+
 async function readAccountOfUser(
   accountId: string,
   userId: string,

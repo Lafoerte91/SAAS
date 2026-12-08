@@ -211,6 +211,16 @@ export const visits = pgTable(
     // Цель для ссылки из conversation_visits (TASK-024): ссылка проверяет и аккаунт (Т-6).
     unique('visits_account_id_id_unique').on(table.accountId, table.id),
     accountIsolation('visits_account_isolation', table.accountId),
+    // Удалять можно только истёкший визит, не привязанный к чату (фоновая очистка, TASK-027).
+    // Ограничивающая (restrictive) политика складывается с политикой аккаунта через AND:
+    // чужие строки по-прежнему не видны, а свои свежие и привязанные удалить нельзя даже
+    // по ошибке в коде. Привязанный визит это источник чата, он хранится всегда.
+    pgPolicy('visits_delete_expired_unlinked', {
+      as: 'restrictive',
+      for: 'delete',
+      to: appRole,
+      using: sql`${table.expiresAt} < now() and not exists (select 1 from "conversation_visits" where "conversation_visits"."account_id" = ${table.accountId} and "conversation_visits"."visit_id" = ${table.id})`,
+    }),
   ],
 );
 
@@ -476,6 +486,14 @@ export const platformUpdates = pgTable(
     ),
     check('platform_updates_payload_check', sql`jsonb_typeof(${table.payload}) = 'object'`),
     accountIsolation('platform_updates_account_isolation', table.accountId),
+    // Удалять можно только событие старше 30 дней (ТЗ 9; фоновая очистка, TASK-027).
+    // Как у visits: ограничивающая политика, складывается с политикой аккаунта через AND.
+    pgPolicy('platform_updates_delete_old', {
+      as: 'restrictive',
+      for: 'delete',
+      to: appRole,
+      using: sql`${table.receivedAt} < now() - interval '30 days'`,
+    }),
   ],
 );
 

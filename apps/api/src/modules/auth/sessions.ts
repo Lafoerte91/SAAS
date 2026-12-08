@@ -1,4 +1,4 @@
-import { and, eq, gt, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, lt, sql } from 'drizzle-orm';
 import { sessions, type Transaction } from '../../db/index.ts';
 import { checkedId } from '../../ids.ts';
 import { hashSecretToken, newSecretToken, secretTokenSchema } from './secret-token.ts';
@@ -78,6 +78,23 @@ export async function deleteSession(tx: Transaction, sessionId: string): Promise
 // Все сессии пользователя: при сбросе пароля (требование 6).
 export async function deleteUserSessions(tx: Transaction, userId: string): Promise<void> {
   await tx.delete(sessions).where(eq(sessions.userId, checkedId(userId)));
+}
+
+// Фоновая очистка (TASK-027): удалить до limit истёкших сессий. Возвращает, сколько удалено.
+// Пачкой через подзапрос с LIMIT: у DELETE в PostgreSQL своего LIMIT нет, а без предела
+// одна транзакция могла бы держать блокировки на миллионах строк.
+// Хеши сессий из базы не возвращаются: нужно только число строк.
+export async function deleteExpiredSessions(tx: Transaction, limit: number): Promise<number> {
+  const batch = tx
+    .select({ idHash: sessions.idHash })
+    .from(sessions)
+    .where(lt(sessions.expiresAt, sql`now()`))
+    .limit(limit);
+  const deleted = await tx
+    .delete(sessions)
+    .where(inArray(sessions.idHash, batch))
+    .returning({ one: sql<number>`1` });
+  return deleted.length;
 }
 
 // Сменить текущий аккаунт сессии. Ссылка в базе (sessions → user_accounts) не даст

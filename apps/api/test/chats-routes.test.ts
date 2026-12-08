@@ -377,6 +377,51 @@ describe('ответ из кабинета', () => {
     expect((await reply(s, chat.id, 'я'.repeat(4096))).statusCode).toBe(201);
   });
 
+  // TASK-027 (reviewer TASK-025, п. 4): повтор с тем же ключом это тот же ответ, а не новый.
+  it('повтор с тем же ключом не расходует предел ответов и отдаёт уже созданное', async () => {
+    const s = await setup({ repliesPerAccount: { limit: 1, windowMs: 60_000 } });
+    await deliver(s, { text: 'вопрос' });
+    const chat = await onlyChat(s);
+    const key = newKey();
+
+    const first = await reply(s, chat.id, 'Ответ', key);
+    const repeats = [];
+    for (let i = 0; i < 3; i += 1) {
+      repeats.push(await reply(s, chat.id, 'Ответ', key));
+    }
+    const other = await reply(s, chat.id, 'Другой ответ');
+
+    expect(first.statusCode).toBe(201);
+    const created = chatMessageResponseSchema.parse(first.json()).message;
+    expect(repeats.map((response) => response.statusCode)).toEqual([200, 200, 200]);
+    for (const response of repeats) {
+      expect(chatMessageResponseSchema.parse(response.json()).message.id).toBe(created.id);
+    }
+    expect(other.statusCode).toBe(429);
+    expect(s.runtime.queue.sent.filter((job) => job.name === REPLY_MESSAGES_QUEUE)).toHaveLength(1);
+  });
+
+  it('повтор с тем же ключом при отключённом боте: 200 и уже созданное сообщение', async () => {
+    const s = await setup();
+    await deliver(s, { text: 'вопрос' });
+    const chat = await onlyChat(s);
+    const key = newKey();
+    const first = await reply(s, chat.id, 'Ответ', key);
+    await database.db
+      .update(clientBots)
+      .set({ status: 'disconnected' })
+      .where(eq(clientBots.id, s.bot.id));
+
+    const repeat = await reply(s, chat.id, 'Ответ', key);
+    const fresh = await reply(s, chat.id, 'Новый ответ');
+
+    expect(repeat.statusCode).toBe(200);
+    expect(chatMessageResponseSchema.parse(repeat.json()).message.id).toBe(
+      chatMessageResponseSchema.parse(first.json()).message.id,
+    );
+    expect(fresh.statusCode).toBe(409);
+  });
+
   it('отключённый бот: 409 bot_disconnected, сообщения и задачи нет', async () => {
     const s = await setup();
     await deliver(s, { text: 'вопрос' });

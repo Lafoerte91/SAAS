@@ -1,4 +1,4 @@
-import { and, eq, gt, isNull, sql } from 'drizzle-orm';
+import { and, eq, gt, inArray, isNull, lt, or, sql } from 'drizzle-orm';
 import { emailTokens, type Transaction } from '../../db/index.ts';
 import { checkedId } from '../../ids.ts';
 import { hashSecretToken, newSecretToken } from './secret-token.ts';
@@ -57,4 +57,24 @@ export async function useEmailToken(
     )
     .returning({ userId: emailTokens.userId });
   return row?.userId;
+}
+
+// Сколько хранить использованную или истёкшую ссылку (TASK-027). Почему не удалять сразу:
+// повторный переход по ссылке в первые дни честно отвечает «ссылка недействительна»,
+// а строка ничего не открывает (useEmailToken её уже не примет).
+const STALE_AFTER = sql`now() - interval '7 days'`;
+
+// Фоновая очистка: удалить до limit ссылок, использованных или истёкших больше 7 дней назад.
+// Возвращает, сколько удалено. Пачкой, как deleteExpiredSessions.
+export async function deleteStaleEmailTokens(tx: Transaction, limit: number): Promise<number> {
+  const batch = tx
+    .select({ id: emailTokens.id })
+    .from(emailTokens)
+    .where(or(lt(emailTokens.usedAt, STALE_AFTER), lt(emailTokens.expiresAt, STALE_AFTER)))
+    .limit(limit);
+  const deleted = await tx
+    .delete(emailTokens)
+    .where(inArray(emailTokens.id, batch))
+    .returning({ id: emailTokens.id });
+  return deleted.length;
 }

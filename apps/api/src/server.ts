@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { ApiSettings } from './api.ts';
 import { buildApp } from './app.ts';
+import { startCleanupWorker } from './cleanup.ts';
 import type { ServerQueue } from './db/queue.ts';
 import { MemoryMailer } from './modules/auth/mailer.ts';
 import type { BotsRuntime } from './modules/bots/runtime.ts';
@@ -98,6 +99,8 @@ try {
     const { runtime, queue } = bots;
     await startUpdateWorker(queue, { ...runtime, log: app.log });
     await startReplyWorker(queue, { ...runtime, log: app.log });
+    // Фоновая очистка устаревших строк раз в час (TASK-027): только при включённой очереди.
+    await startCleanupWorker(queue, { log: app.log });
     app.addHook('onClose', () => queue.stop());
   }
   await app.listen({ host: config.host, port: config.port });

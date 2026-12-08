@@ -32,7 +32,13 @@ import { createVisit } from './visits.ts';
 //   POST /api/widget/:siteKey/visits    визит при клике по мессенджеру, ответ: код визита
 //
 // Порядок проверок: предел по IP → вид ключа и Origin (без базы) → указатель ключа
-// (один запрос) → предел по ключу → сайт и домен под аккаунтом сайта → работа.
+// (один запрос) → предел по ключу (кроме настроек) → сайт и домен под аккаунтом сайта → работа.
+//
+// Почему настройки не считаются в предел сайта (TASK-027, Л-1 security TASK-022): ключ сайта
+// публичен, и посторонний с многих IP мог бы выбрать общий предел сайта запросами настроек,
+// тогда кнопка виджета не показалась бы настоящим посетителям. Настройки только читаются,
+// от потока их защищает предел по IP. Пишущие адреса (load, events, visits) предел сайта
+// по-прежнему ограничивает: каждый их запрос это запись в базу.
 //
 // CORS (решение TASK-022): ответ можно прочитать только странице с разрешённого Origin:
 // Access-Control-Allow-Origin ровно присланный Origin (не *), Vary: Origin, без
@@ -44,7 +50,7 @@ import { createVisit } from './visits.ts';
 export type WidgetLimits = {
   // Все запросы виджета с одного IP (IPv6: подсеть /64).
   byIp: RateLimit;
-  // Все запросы к одному сайту, с любых IP.
+  // Пишущие запросы к одному сайту (load, events, visits), с любых IP. Настройки не считаются.
   bySiteKey: RateLimit;
   // Визиты с одного IP: каждый визит это строка в базе, поэтому предел ниже.
   visitsByIp: RateLimit;
@@ -108,11 +114,11 @@ export function registerWidgetPublicRoutes(
   });
 
   widget.get('/:siteKey/settings', (request, reply) =>
-    withWidgetSite(request, reply, limiters, (tx, site) => publicSettings(tx, site)),
+    withWidgetSite(request, reply, undefined, (tx, site) => publicSettings(tx, site)),
   );
 
   widget.post('/:siteKey/load', smallBody, async (request, reply) => {
-    await withWidgetSite(request, reply, limiters, async (tx, site) => {
+    await withWidgetSite(request, reply, limiters.bySiteKey, async (tx, site) => {
       await markSiteSeen(tx, site);
       await addToTodayCounter(tx, site, 'loads');
     });
@@ -121,7 +127,7 @@ export function registerWidgetPublicRoutes(
 
   widget.post('/:siteKey/events', smallBody, async (request, reply) => {
     const event = widgetEventRequestSchema.parse(jsonBody(request.body));
-    await withWidgetSite(request, reply, limiters, (tx, site) =>
+    await withWidgetSite(request, reply, limiters.bySiteKey, (tx, site) =>
       addToTodayCounter(tx, site, counterOfEvent[event.type]),
     );
     return reply.code(204).send();
@@ -132,7 +138,7 @@ export function registerWidgetPublicRoutes(
       throw tooManyRequests();
     }
     const input = createVisitRequestSchema.parse(jsonBody(request.body));
-    const code = await withWidgetSite(request, reply, limiters, (tx, site) =>
+    const code = await withWidgetSite(request, reply, limiters.bySiteKey, (tx, site) =>
       createVisit(tx, site.accountId, site.siteId, input),
     );
     return reply.code(201).send({ code });
@@ -140,12 +146,13 @@ export function registerWidgetPublicRoutes(
 }
 
 // Найти сайт по ключу, проверить Origin и выполнить работу под аккаунтом сайта.
+// siteLimiter: предел сайта; undefined у чтения настроек (см. начало файла).
 // Ответ с ошибкой (404, 403, 429) идёт без Access-Control-Allow-Origin: странице
 // он не нужен, а чужой странице читать его незачем.
 async function withWidgetSite<T>(
   request: FastifyRequest,
   reply: FastifyReply,
-  limiters: Limiters,
+  siteLimiter: RateLimiter | undefined,
   work: (tx: Transaction, site: WidgetSite) => Promise<T>,
 ): Promise<T> {
   const origin = request.headers.origin;
@@ -163,7 +170,7 @@ async function withWidgetSite<T>(
   }
   // Ключ предела: номер сайта, а не ключ из адреса. Так в счётчики попадают только
   // существующие сайты, и случайные ключи не забивают память.
-  if (!limiters.bySiteKey.take(found.siteId)) {
+  if (siteLimiter !== undefined && !siteLimiter.take(found.siteId)) {
     throw tooManyRequests();
   }
   // Шаг 2: под аккаунтом сайта. Домен читается в той же транзакции, что и работа:

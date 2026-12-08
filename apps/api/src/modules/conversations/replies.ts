@@ -56,20 +56,32 @@ export async function createReply(
     await touchConversation(tx, account, chat);
     return { message: toChatMessage(row), created: true };
   }
-  const [existing] = await tx
+  const existing = await findReply(tx, account, chat, clientKey);
+  if (existing === undefined) {
+    throw new Error('ответ не найден и не создан');
+  }
+  return { message: existing, created: false };
+}
+
+// Уже записанный ответ с этим ключом повтора в чате (TASK-027). Повтор с тем же ключом
+// отдаёт его без проверки предела и бота: это тот же ответ, а не новый.
+export async function findReply(
+  tx: Transaction,
+  accountId: string,
+  chatId: string,
+  clientKey: string,
+): Promise<ChatMessage | undefined> {
+  const [row] = await tx
     .select(replyColumns)
     .from(messages)
     .where(
       and(
-        eq(messages.accountId, account),
-        eq(messages.conversationId, chat),
+        eq(messages.accountId, checkedId(accountId)),
+        eq(messages.conversationId, checkedId(chatId)),
         eq(messages.clientKey, clientKey),
       ),
     );
-  if (existing === undefined) {
-    throw new Error('ответ не найден и не создан');
-  }
-  return { message: toChatMessage(existing), created: false };
+  return row === undefined ? undefined : toChatMessage(row);
 }
 
 export type ReplyError = NonNullable<ChatMessage['error']>;

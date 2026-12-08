@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import type { ChatVisit } from '@saas/shared';
-import { safeHttpUrl } from '../chat-format.ts';
+import { readableUrl, safeHttpUrl } from '../chat-format.ts';
 import { formatDateTime } from '../format.ts';
 
 // Блок «Откуда пришёл» (ТЗ 7.5, TASK-025): все визиты чата, новые первыми.
 // Адреса и метки как прислал посетитель: выводятся через {{ }}. Адрес становится ссылкой
 // только после проверки http(s) (safeHttpUrl), ссылка открывается в новой вкладке
 // без передачи адреса кабинета (rel="noopener noreferrer").
+// Текст ссылки и href из одного разобранного адреса (TASK-027): текст показывает то место,
+// куда ведёт ссылка; кириллическое имя сайта в тексте читаемое, в href punycode.
 
 defineProps<{ visits: ChatVisit[] }>();
 
@@ -31,8 +33,11 @@ function rowsOf(visit: ChatVisit): Row[] {
   ].filter((row) => row.value !== null);
 }
 
-function linkOf(value: string | null): string | null {
-  return safeHttpUrl(value)?.href ?? null;
+type Link = { href: string; text: string };
+
+function linkOf(value: string | null): Link | null {
+  const url = safeHttpUrl(value);
+  return url === null ? null : { href: url.href, text: readableUrl(url) };
 }
 </script>
 
@@ -48,10 +53,10 @@ function linkOf(value: string | null): string | null {
         <dd>
           <a
             v-if="row.isUrl && linkOf(row.value) !== null"
-            :href="linkOf(row.value) ?? undefined"
+            :href="linkOf(row.value)?.href"
             target="_blank"
             rel="noopener noreferrer"
-            >{{ row.value }}</a
+            >{{ linkOf(row.value)?.text }}</a
           >
           <template v-else>{{ row.value }}</template>
         </dd>

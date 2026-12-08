@@ -1,0 +1,1854 @@
+{
+  "id": "30c3d88e-3b60-46f3-81d5-b360e8e3fff3",
+  "prevId": "7e648f89-3f5b-4314-a225-43abcb4c9de7",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "public.accounts": {
+      "name": "accounts",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "timezone": {
+          "name": "timezone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'Europe/Moscow'"
+        },
+        "report_time": {
+          "name": "report_time",
+          "type": "time",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'09:00'"
+        },
+        "balance_kopecks": {
+          "name": "balance_kopecks",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "low_balance_threshold_kopecks": {
+          "name": "low_balance_threshold_kopecks",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "blocked_at": {
+          "name": "blocked_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {
+        "accounts_account_isolation": {
+          "name": "accounts_account_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "saas_app"
+          ],
+          "using": "\"accounts\".\"id\" = nullif(current_setting('app.account_id', true), '')::uuid",
+          "withCheck": "\"accounts\".\"id\" = nullif(current_setting('app.account_id', true), '')::uuid"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.bot_webhooks": {
+      "name": "bot_webhooks",
+      "schema": "",
+      "columns": {
+        "client_bot_id": {
+          "name": "client_bot_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "bot_webhooks_bot_fk": {
+          "name": "bot_webhooks_bot_fk",
+          "tableFrom": "bot_webhooks",
+          "columnsFrom": [
+            "account_id",
+            "client_bot_id"
+          ],
+          "tableTo": "client_bots",
+          "columnsTo": [
+            "account_id",
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.client_bots": {
+      "name": "client_bots",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "platform": {
+          "name": "platform",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "messenger_bot_id": {
+          "name": "messenger_bot_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "username": {
+          "name": "username",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token_encrypted": {
+          "name": "token_encrypted",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "webhook_secret_hash": {
+          "name": "webhook_secret_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "welcome_text": {
+          "name": "welcome_text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "client_bots_account_id_fk": {
+          "name": "client_bots_account_id_fk",
+          "tableFrom": "client_bots",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "tableTo": "accounts",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "client_bots_platform_bot_unique": {
+          "name": "client_bots_platform_bot_unique",
+          "columns": [
+            "platform",
+            "messenger_bot_id"
+          ],
+          "nullsNotDistinct": false
+        },
+        "client_bots_account_id_id_unique": {
+          "name": "client_bots_account_id_id_unique",
+          "columns": [
+            "account_id",
+            "id"
+          ],
+          "nullsNotDistinct": false
+        },
+        "client_bots_account_id_id_platform_unique": {
+          "name": "client_bots_account_id_id_platform_unique",
+          "columns": [
+            "account_id",
+            "id",
+            "platform"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {
+        "client_bots_account_isolation": {
+          "name": "client_bots_account_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "saas_app"
+          ],
+          "using": "\"client_bots\".\"account_id\" = nullif(current_setting('app.account_id', true), '')::uuid",
+          "withCheck": "\"client_bots\".\"account_id\" = nullif(current_setting('app.account_id', true), '')::uuid"
+        }
+      },
+      "checkConstraints": {
+        "client_bots_platform_check": {
+          "name": "client_bots_platform_check",
+          "value": "\"client_bots\".\"platform\" in ('telegram', 'max')"
+        },
+        "client_bots_status_check": {
+          "name": "client_bots_status_check",
+          "value": "\"client_bots\".\"status\" in ('active', 'disconnected')"
+        },
+        "client_bots_messenger_bot_id_check": {
+          "name": "client_bots_messenger_bot_id_check",
+          "value": "\"client_bots\".\"messenger_bot_id\" ~ '^[0-9]{1,20}$'"
+        },
+        "client_bots_username_check": {
+          "name": "client_bots_username_check",
+          "value": "\"client_bots\".\"username\" ~ '^[A-Za-z0-9_]{5,32}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.conversation_visits": {
+      "name": "conversation_visits",
+      "schema": "",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "conversation_id": {
+          "name": "conversation_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "visit_id": {
+          "name": "visit_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "conversation_visits_conversation_fk": {
+          "name": "conversation_visits_conversation_fk",
+          "tableFrom": "conversation_visits",
+          "columnsFrom": [
+            "account_id",
+            "conversation_id"
+          ],
+          "tableTo": "conversations",
+          "columnsTo": [
+            "account_id",
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        },
+        "conversation_visits_visit_fk": {
+          "name": "conversation_visits_visit_fk",
+          "tableFrom": "conversation_visits",
+          "columnsFrom": [
+            "account_id",
+            "visit_id"
+          ],
+          "tableTo": "visits",
+          "columnsTo": [
+            "account_id",
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        }
+      },
+      "compositePrimaryKeys": {
+        "conversation_visits_pk": {
+          "name": "conversation_visits_pk",
+          "columns": [
+            "account_id",
+            "conversation_id",
+            "visit_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "conversation_visits_account_isolation": {
+          "name": "conversation_visits_account_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "saas_app"
+          ],
+          "using": "\"conversation_visits\".\"account_id\" = nullif(current_setting('app.account_id', true), '')::uuid",
+          "withCheck": "\"conversation_visits\".\"account_id\" = nullif(current_setting('app.account_id', true), '')::uuid"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.conversations": {
+      "name": "conversations",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "client_bot_id": {
+          "name": "client_bot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "platform": {
+          "name": "platform",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "messenger_user_id": {
+          "name": "messenger_user_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "crm_type": {
+          "name": "crm_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "crm_chat_id": {
+          "name": "crm_chat_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "visitor_name": {
+          "name": "visitor_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "visitor_username": {
+          "name": "visitor_username",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_message_at": {
+          "name": "last_message_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "last_read_at": {
+          "name": "last_read_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "conversations_last_message_idx": {
+          "name": "conversations_last_message_idx",
+          "columns": [
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "last_message_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "conversations_bot_fk": {
+          "name": "conversations_bot_fk",
+          "tableFrom": "conversations",
+          "columnsFrom": [
+            "account_id",
+            "client_bot_id"
+          ],
+          "tableTo": "client_bots",
+          "columnsTo": [
+            "account_id",
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "conversations_bot_user_unique": {
+          "name": "conversations_bot_user_unique",
+          "columns": [
+            "account_id",
+            "client_bot_id",
+            "messenger_user_id"
+          ],
+          "nullsNotDistinct": false
+        },
+        "conversations_account_id_id_unique": {
+          "name": "conversations_account_id_id_unique",
+          "columns": [
+            "account_id",
+            "id"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {
+        "conversations_account_isolation": {
+          "name": "conversations_account_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "saas_app"
+          ],
+          "using": "\"conversations\".\"account_id\" = nullif(current_setting('app.account_id', true), '')::uuid",
+          "withCheck": "\"conversations\".\"account_id\" = nullif(current_setting('app.account_id', true), '')::uuid"
+        }
+      },
+      "checkConstraints": {
+        "conversations_platform_check": {
+          "name": "conversations_platform_check",
+          "value": "\"conversations\".\"platform\" in ('telegram', 'max')"
+        },
+        "conversations_crm_type_check": {
+          "name": "conversations_crm_type_check",
+          "value": "\"conversations\".\"crm_type\" is null or \"conversations\".\"crm_type\" in ('bitrix24', 'amocrm')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.email_tokens": {
+      "name": "email_tokens",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "token_hash": {
+          "name": "token_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "used_at": {
+          "name": "used_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "email_tokens_user_id_fk": {
+          "name": "email_tokens_user_id_fk",
+          "tableFrom": "email_tokens",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "tableTo": "users",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "email_tokens_token_hash_unique": {
+          "name": "email_tokens_token_hash_unique",
+          "columns": [
+            "token_hash"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "email_tokens_kind_check": {
+          "name": "email_tokens_kind_check",
+          "value": "\"email_tokens\".\"kind\" in ('verify', 'reset', 'invite')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.memberships": {
+      "name": "memberships",
+      "schema": "",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "role": {
+          "name": "role",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "receives_report": {
+          "name": "receives_report",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "memberships_account_id_fk": {
+          "name": "memberships_account_id_fk",
+          "tableFrom": "memberships",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "tableTo": "accounts",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        },
+        "memberships_user_id_fk": {
+          "name": "memberships_user_id_fk",
+          "tableFrom": "memberships",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "tableTo": "users",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        }
+      },
+      "compositePrimaryKeys": {
+        "memberships_pk": {
+          "name": "memberships_pk",
+          "columns": [
+            "account_id",
+            "user_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "memberships_account_isolation": {
+          "name": "memberships_account_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "saas_app"
+          ],
+          "using": "\"memberships\".\"account_id\" = nullif(current_setting('app.account_id', true), '')::uuid",
+          "withCheck": "\"memberships\".\"account_id\" = nullif(current_setting('app.account_id', true), '')::uuid"
+        }
+      },
+      "checkConstraints": {
+        "memberships_role_check": {
+          "name": "memberships_role_check",
+          "value": "\"memberships\".\"role\" in ('owner', 'member')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.messages": {
+      "name": "messages",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "conversation_id": {
+          "name": "conversation_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "direction": {
+          "name": "direction",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "type": {
+          "name": "type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "text": {
+          "name": "text",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "file_ref": {
+          "name": "file_ref",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "file_name": {
+          "name": "file_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "crm_status": {
+          "name": "crm_status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "error": {
+          "name": "error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "client_key": {
+          "name": "client_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "visit_id": {
+          "name": "visit_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "messages_conversation_created_idx": {
+          "name": "messages_conversation_created_idx",
+          "columns": [
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "conversation_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {
+        "messages_conversation_fk": {
+          "name": "messages_conversation_fk",
+          "tableFrom": "messages",
+          "columnsFrom": [
+            "account_id",
+            "conversation_id"
+          ],
+          "tableTo": "conversations",
+          "columnsTo": [
+            "account_id",
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        },
+        "messages_visit_fk": {
+          "name": "messages_visit_fk",
+          "tableFrom": "messages",
+          "columnsFrom": [
+            "account_id",
+            "visit_id"
+          ],
+          "tableTo": "visits",
+          "columnsTo": [
+            "account_id",
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "set null"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "messages_client_key_unique": {
+          "name": "messages_client_key_unique",
+          "columns": [
+            "account_id",
+            "conversation_id",
+            "client_key"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {
+        "messages_account_isolation": {
+          "name": "messages_account_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "saas_app"
+          ],
+          "using": "\"messages\".\"account_id\" = nullif(current_setting('app.account_id', true), '')::uuid",
+          "withCheck": "\"messages\".\"account_id\" = nullif(current_setting('app.account_id', true), '')::uuid"
+        }
+      },
+      "checkConstraints": {
+        "messages_direction_check": {
+          "name": "messages_direction_check",
+          "value": "\"messages\".\"direction\" in ('in', 'out')"
+        },
+        "messages_type_check": {
+          "name": "messages_type_check",
+          "value": "\"messages\".\"type\" in ('text', 'photo', 'document', 'voice', 'other', 'start')"
+        },
+        "messages_status_check": {
+          "name": "messages_status_check",
+          "value": "\"messages\".\"status\" is null or \"messages\".\"status\" in ('sending', 'sent', 'failed')"
+        },
+        "messages_error_check": {
+          "name": "messages_error_check",
+          "value": "\"messages\".\"error\" is null or \"messages\".\"error\" in ('blocked', 'bot_disconnected', 'rate_limited', 'failed')"
+        },
+        "messages_client_key_check": {
+          "name": "messages_client_key_check",
+          "value": "\"messages\".\"client_key\" ~ '^[A-Za-z0-9_-]{16,64}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.platform_updates": {
+      "name": "platform_updates",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "bot_id": {
+          "name": "bot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "update_id": {
+          "name": "update_id",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "payload": {
+          "name": "payload",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "received_at": {
+          "name": "received_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "processed_at": {
+          "name": "processed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "error": {
+          "name": "error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "platform_updates_account_id_fk": {
+          "name": "platform_updates_account_id_fk",
+          "tableFrom": "platform_updates",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "tableTo": "accounts",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "platform_updates_update_unique": {
+          "name": "platform_updates_update_unique",
+          "columns": [
+            "account_id",
+            "source",
+            "bot_id",
+            "update_id"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {
+        "platform_updates_account_isolation": {
+          "name": "platform_updates_account_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "saas_app"
+          ],
+          "using": "\"platform_updates\".\"account_id\" = nullif(current_setting('app.account_id', true), '')::uuid",
+          "withCheck": "\"platform_updates\".\"account_id\" = nullif(current_setting('app.account_id', true), '')::uuid"
+        },
+        "platform_updates_delete_old": {
+          "name": "platform_updates_delete_old",
+          "as": "RESTRICTIVE",
+          "for": "DELETE",
+          "to": [
+            "saas_app"
+          ],
+          "using": "\"platform_updates\".\"received_at\" < now() - interval '30 days'"
+        }
+      },
+      "checkConstraints": {
+        "platform_updates_source_check": {
+          "name": "platform_updates_source_check",
+          "value": "\"platform_updates\".\"source\" in ('telegram', 'max', 'bitrix24', 'amocrm')"
+        },
+        "platform_updates_payload_check": {
+          "name": "platform_updates_payload_check",
+          "value": "jsonb_typeof(\"platform_updates\".\"payload\") = 'object'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.service_admins": {
+      "name": "service_admins",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "service_admins_user_id_fk": {
+          "name": "service_admins_user_id_fk",
+          "tableFrom": "service_admins",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "tableTo": "users",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.sessions": {
+      "name": "sessions",
+      "schema": "",
+      "columns": {
+        "id_hash": {
+          "name": "id_hash",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "current_account_id": {
+          "name": "current_account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "sessions_user_id_fk": {
+          "name": "sessions_user_id_fk",
+          "tableFrom": "sessions",
+          "columnsFrom": [
+            "user_id"
+          ],
+          "tableTo": "users",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        },
+        "sessions_current_account_fk": {
+          "name": "sessions_current_account_fk",
+          "tableFrom": "sessions",
+          "columnsFrom": [
+            "user_id",
+            "current_account_id"
+          ],
+          "tableTo": "user_accounts",
+          "columnsTo": [
+            "user_id",
+            "account_id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "set null"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.site_bots": {
+      "name": "site_bots",
+      "schema": "",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "site_id": {
+          "name": "site_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "platform": {
+          "name": "platform",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "client_bot_id": {
+          "name": "client_bot_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "site_bots_site_fk": {
+          "name": "site_bots_site_fk",
+          "tableFrom": "site_bots",
+          "columnsFrom": [
+            "account_id",
+            "site_id"
+          ],
+          "tableTo": "sites",
+          "columnsTo": [
+            "account_id",
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        },
+        "site_bots_bot_fk": {
+          "name": "site_bots_bot_fk",
+          "tableFrom": "site_bots",
+          "columnsFrom": [
+            "account_id",
+            "client_bot_id",
+            "platform"
+          ],
+          "tableTo": "client_bots",
+          "columnsTo": [
+            "account_id",
+            "id",
+            "platform"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        }
+      },
+      "compositePrimaryKeys": {
+        "site_bots_pk": {
+          "name": "site_bots_pk",
+          "columns": [
+            "account_id",
+            "site_id",
+            "platform"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "site_bots_account_isolation": {
+          "name": "site_bots_account_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "saas_app"
+          ],
+          "using": "\"site_bots\".\"account_id\" = nullif(current_setting('app.account_id', true), '')::uuid",
+          "withCheck": "\"site_bots\".\"account_id\" = nullif(current_setting('app.account_id', true), '')::uuid"
+        }
+      },
+      "checkConstraints": {
+        "site_bots_platform_check": {
+          "name": "site_bots_platform_check",
+          "value": "\"site_bots\".\"platform\" in ('telegram', 'max')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.site_keys": {
+      "name": "site_keys",
+      "schema": "",
+      "columns": {
+        "site_key": {
+          "name": "site_key",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "site_id": {
+          "name": "site_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "site_keys_site_fk": {
+          "name": "site_keys_site_fk",
+          "tableFrom": "site_keys",
+          "columnsFrom": [
+            "account_id",
+            "site_id",
+            "site_key"
+          ],
+          "tableTo": "sites",
+          "columnsTo": [
+            "account_id",
+            "id",
+            "site_key"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.sites": {
+      "name": "sites",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "domain": {
+          "name": "domain",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "site_key": {
+          "name": "site_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "metrika_counter_id": {
+          "name": "metrika_counter_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "last_seen_at": {
+          "name": "last_seen_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "sites_account_id_fk": {
+          "name": "sites_account_id_fk",
+          "tableFrom": "sites",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "tableTo": "accounts",
+          "columnsTo": [
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "sites_site_key_unique": {
+          "name": "sites_site_key_unique",
+          "columns": [
+            "site_key"
+          ],
+          "nullsNotDistinct": false
+        },
+        "sites_account_domain_unique": {
+          "name": "sites_account_domain_unique",
+          "columns": [
+            "account_id",
+            "domain"
+          ],
+          "nullsNotDistinct": false
+        },
+        "sites_account_id_id_unique": {
+          "name": "sites_account_id_id_unique",
+          "columns": [
+            "account_id",
+            "id"
+          ],
+          "nullsNotDistinct": false
+        },
+        "sites_account_id_id_site_key_unique": {
+          "name": "sites_account_id_id_site_key_unique",
+          "columns": [
+            "account_id",
+            "id",
+            "site_key"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {
+        "sites_account_isolation": {
+          "name": "sites_account_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "saas_app"
+          ],
+          "using": "\"sites\".\"account_id\" = nullif(current_setting('app.account_id', true), '')::uuid",
+          "withCheck": "\"sites\".\"account_id\" = nullif(current_setting('app.account_id', true), '')::uuid"
+        }
+      },
+      "checkConstraints": {
+        "sites_site_key_check": {
+          "name": "sites_site_key_check",
+          "value": "\"sites\".\"site_key\" ~ '^[A-Za-z0-9]{24}$'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.user_accounts": {
+      "name": "user_accounts",
+      "schema": "",
+      "columns": {
+        "user_id": {
+          "name": "user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "user_accounts_membership_fk": {
+          "name": "user_accounts_membership_fk",
+          "tableFrom": "user_accounts",
+          "columnsFrom": [
+            "account_id",
+            "user_id"
+          ],
+          "tableTo": "memberships",
+          "columnsTo": [
+            "account_id",
+            "user_id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        }
+      },
+      "compositePrimaryKeys": {
+        "user_accounts_pk": {
+          "name": "user_accounts_pk",
+          "columns": [
+            "user_id",
+            "account_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.users": {
+      "name": "users",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "password_hash": {
+          "name": "password_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "email_verified_at": {
+          "name": "email_verified_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "users_email_unique": {
+          "name": "users_email_unique",
+          "columns": [
+            {
+              "expression": "lower(\"email\")",
+              "isExpression": true,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "with": {},
+          "method": "btree",
+          "concurrently": false
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.visits": {
+      "name": "visits",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "site_id": {
+          "name": "site_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "platform": {
+          "name": "platform",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "code": {
+          "name": "code",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "client_id_ym": {
+          "name": "client_id_ym",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "utm_source": {
+          "name": "utm_source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "utm_medium": {
+          "name": "utm_medium",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "utm_campaign": {
+          "name": "utm_campaign",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "utm_content": {
+          "name": "utm_content",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "utm_term": {
+          "name": "utm_term",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "yclid": {
+          "name": "yclid",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "referrer": {
+          "name": "referrer",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "landing_url": {
+          "name": "landing_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "page_url": {
+          "name": "page_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "visits_site_fk": {
+          "name": "visits_site_fk",
+          "tableFrom": "visits",
+          "columnsFrom": [
+            "account_id",
+            "site_id"
+          ],
+          "tableTo": "sites",
+          "columnsTo": [
+            "account_id",
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "visits_account_code_unique": {
+          "name": "visits_account_code_unique",
+          "columns": [
+            "account_id",
+            "code"
+          ],
+          "nullsNotDistinct": false
+        },
+        "visits_account_id_id_unique": {
+          "name": "visits_account_id_id_unique",
+          "columns": [
+            "account_id",
+            "id"
+          ],
+          "nullsNotDistinct": false
+        }
+      },
+      "policies": {
+        "visits_account_isolation": {
+          "name": "visits_account_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "saas_app"
+          ],
+          "using": "\"visits\".\"account_id\" = nullif(current_setting('app.account_id', true), '')::uuid",
+          "withCheck": "\"visits\".\"account_id\" = nullif(current_setting('app.account_id', true), '')::uuid"
+        },
+        "visits_delete_expired_unlinked": {
+          "name": "visits_delete_expired_unlinked",
+          "as": "RESTRICTIVE",
+          "for": "DELETE",
+          "to": [
+            "saas_app"
+          ],
+          "using": "\"visits\".\"expires_at\" < now() and not exists (select 1 from \"conversation_visits\" where \"conversation_visits\".\"account_id\" = \"visits\".\"account_id\" and \"conversation_visits\".\"visit_id\" = \"visits\".\"id\")"
+        }
+      },
+      "checkConstraints": {
+        "visits_code_check": {
+          "name": "visits_code_check",
+          "value": "\"visits\".\"code\" ~ '^[A-Za-z0-9]{16}$'"
+        },
+        "visits_platform_check": {
+          "name": "visits_platform_check",
+          "value": "\"visits\".\"platform\" in ('telegram', 'max')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.widget_settings": {
+      "name": "widget_settings",
+      "schema": "",
+      "columns": {
+        "site_id": {
+          "name": "site_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "settings": {
+          "name": "settings",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "widget_settings_site_fk": {
+          "name": "widget_settings_site_fk",
+          "tableFrom": "widget_settings",
+          "columnsFrom": [
+            "account_id",
+            "site_id"
+          ],
+          "tableTo": "sites",
+          "columnsTo": [
+            "account_id",
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        }
+      },
+      "compositePrimaryKeys": {
+        "widget_settings_pk": {
+          "name": "widget_settings_pk",
+          "columns": [
+            "account_id",
+            "site_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "widget_settings_account_isolation": {
+          "name": "widget_settings_account_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "saas_app"
+          ],
+          "using": "\"widget_settings\".\"account_id\" = nullif(current_setting('app.account_id', true), '')::uuid",
+          "withCheck": "\"widget_settings\".\"account_id\" = nullif(current_setting('app.account_id', true), '')::uuid"
+        }
+      },
+      "checkConstraints": {
+        "widget_settings_settings_check": {
+          "name": "widget_settings_settings_check",
+          "value": "jsonb_typeof(\"widget_settings\".\"settings\") = 'object'"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.widget_stats_daily": {
+      "name": "widget_stats_daily",
+      "schema": "",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "site_id": {
+          "name": "site_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "date": {
+          "name": "date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "loads": {
+          "name": "loads",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "opens": {
+          "name": "opens",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "timer_shows": {
+          "name": "timer_shows",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "exit_shows": {
+          "name": "exit_shows",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "widget_stats_daily_site_fk": {
+          "name": "widget_stats_daily_site_fk",
+          "tableFrom": "widget_stats_daily",
+          "columnsFrom": [
+            "account_id",
+            "site_id"
+          ],
+          "tableTo": "sites",
+          "columnsTo": [
+            "account_id",
+            "id"
+          ],
+          "onUpdate": "no action",
+          "onDelete": "cascade"
+        }
+      },
+      "compositePrimaryKeys": {
+        "widget_stats_daily_pk": {
+          "name": "widget_stats_daily_pk",
+          "columns": [
+            "account_id",
+            "site_id",
+            "date"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "widget_stats_daily_account_isolation": {
+          "name": "widget_stats_daily_account_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "saas_app"
+          ],
+          "using": "\"widget_stats_daily\".\"account_id\" = nullif(current_setting('app.account_id', true), '')::uuid",
+          "withCheck": "\"widget_stats_daily\".\"account_id\" = nullif(current_setting('app.account_id', true), '')::uuid"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {},
+  "schemas": {},
+  "views": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}
