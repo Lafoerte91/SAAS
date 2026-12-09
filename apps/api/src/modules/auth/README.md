@@ -10,7 +10,7 @@
 - `password.ts`: хеш argon2id.
 - `rate-limiter.ts`: ограничение частоты в памяти процесса.
 - `session-rate-limit.ts`: общий предел запросов кабинета на сессию (TASK-027).
-- `mailer.ts`, `letters.ts`: отправка писем (пока заглушка в памяти) и их тексты.
+- `mailer.ts`, `letters.ts`: отправка писем (интерфейс и заглушка в памяти) и их тексты; `smtp-mailer.ts`: отправка по SMTP (TASK-030); `choose-mailer.ts`: выбор отправки по настройкам.
 - `dev-letters.ts`: маршрут разработки `GET /api/dev/letters` (письма заглушки), только при `DEV_LETTERS=true` и не при `NODE_ENV=production` (TASK-020).
 
 Пользователи и членства читаются через функции модуля `accounts`.

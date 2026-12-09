@@ -98,6 +98,15 @@ services:
       CABINET_ORIGINS: https://${DOMAIN:?задайте DOMAIN в .env}
       PUBLIC_URL: https://${DOMAIN:?задайте DOMAIN в .env}
       SERVICE_NAME: ${SERVICE_NAME:-}
+      # Письма по SMTP (TASK-030). Не заданы: сервер работает без писем и предупреждает в журнале.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMTP_EXTRA_HEADER: ${SMTP_EXTRA_HEADER:-}
+      MAIL_DAILY_LIMIT: ${MAIL_DAILY_LIMIT:-}
+      MAIL_HOURLY_LIMIT: ${MAIL_HOURLY_LIMIT:-}
       BOT_TOKEN_ENCRYPTION_KEY: ${BOT_TOKEN_ENCRYPTION_KEY:?задайте BOT_TOKEN_ENCRYPTION_KEY в .env}
       # Сервер верит заголовку X-Forwarded-For только от прокси: его адрес закреплён ниже.
       TRUST_PROXY: 172.31.240.10

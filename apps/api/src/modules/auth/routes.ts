@@ -10,6 +10,7 @@ import {
   type MeResponse,
 } from '@saas/shared';
 import { DatabaseError, withAccount, withoutAccount } from '../../db/index.ts';
+import { defaultMailLimits, type MailLimits } from '../../config.ts';
 import { HttpError } from '../../http-error.ts';
 import {
   ensureAccountOfUser,
@@ -32,9 +33,10 @@ import {
   type LetterSettings,
 } from './letters.ts';
 import { registerDevLettersRoute } from './dev-letters.ts';
-import type { Letter, Mailer, MemoryMailer } from './mailer.ts';
+import { mailErrorSummary, type Letter, type Mailer, type MemoryMailer } from './mailer.ts';
 import { hashPassword, prepareDummyHash, verifyPassword } from './password.ts';
 import { RateLimiter, rateLimitKeyOfIp } from './rate-limiter.ts';
+import { ServerLetterBudget } from './server-letter-budget.ts';
 import {
   clearedSessionCookie,
   deleteSession,
@@ -56,6 +58,8 @@ export type AuthSettings = LetterSettings & {
   // Задан: маршрут разработки GET /api/dev/letters показывает письма этой заглушки.
   // server.ts задаёт его только при DEV_LETTERS=true и не при NODE_ENV=production.
   devLetters?: MemoryMailer;
+  // Общие пределы отправленных писем на сервер (server-letter-budget.ts). Не задано: по умолчанию.
+  mailLimits?: MailLimits;
 };
 
 // Тела запросов входа маленькие. Предел 4 КБ: большое тело (например, массив на 1 МБ)
@@ -71,8 +75,8 @@ const MINUTE = 60_000;
 // Письма (регистрация, повтор письма, сброс пароля): считается каждый запрос.
 // Кроме пределов по IP и почте, общий предел писем на весь сервер (Л-6, TASK-019): тысячи
 // подсетей IPv6 у одного человека иначе дали бы рассылку писем сервиса на чужие адреса.
-// 200 в час с запасом выше ожидаемого числа регистраций первой версии; пересмотреть
-// при подключении сервиса писем (В-7) по его пределам.
+// 200 запросов в час с запасом выше ожидаемого числа регистраций первой версии. Сами письма
+// дополнительно ограничены общим пределом в час и в сутки (ServerLetterBudget, TASK-030).
 // IP берётся из request.ip: заголовку X-Forwarded-For Fastify верит только для TRUST_PROXY.
 // Ключ IP: адрес IPv4 или подсеть IPv6 /64 (rateLimitKeyOfIp).
 function createLimiters() {
@@ -85,7 +89,11 @@ function createLimiters() {
   };
 }
 
-type AuthContext = { settings: AuthSettings; limits: ReturnType<typeof createLimiters> };
+type AuthContext = {
+  settings: AuthSettings;
+  limits: ReturnType<typeof createLimiters>;
+  letterBudget: ServerLetterBudget;
+};
 
 const tooManyRequests = () => new HttpError(429, 'too_many_requests');
 const invalidToken = () => new HttpError(400, 'invalid_token');
@@ -95,7 +103,11 @@ const forbidden = () => new HttpError(403, 'forbidden');
 const WHOLE_SERVER = 'server';
 
 export function registerAuthRoutes(api: FastifyInstance, settings: AuthSettings): void {
-  const ctx: AuthContext = { settings, limits: createLimiters() };
+  const ctx: AuthContext = {
+    settings,
+    limits: createLimiters(),
+    letterBudget: new ServerLetterBudget(settings.mailLimits ?? defaultMailLimits),
+  };
   // Фиктивный хеш для входа считается сразу при запуске, а не при первом входе (Л-3).
   prepareDummyHash();
 
@@ -134,11 +146,11 @@ async function register(ctx: AuthContext, request: FastifyRequest) {
   });
 
   if (created === undefined) {
-    await sendLetter(ctx, request, registrationAttemptLetter(ctx.settings, body.email));
+    sendLetter(ctx, request, registrationAttemptLetter(ctx.settings, body.email));
     return EMAIL_SENT;
   }
   await ensureAccountOfUser(created.userId);
-  await sendLetter(ctx, request, verifyEmailLetter(ctx.settings, body.email, created.token));
+  sendLetter(ctx, request, verifyEmailLetter(ctx.settings, body.email, created.token));
   return EMAIL_SENT;
 }
 
@@ -170,7 +182,7 @@ async function resendVerification(ctx: AuthContext, request: FastifyRequest) {
     return issueEmailToken(tx, user.id, 'verify');
   });
   if (token !== undefined) {
-    await sendLetter(ctx, request, verifyEmailLetter(ctx.settings, body.email, token));
+    sendLetter(ctx, request, verifyEmailLetter(ctx.settings, body.email, token));
   }
   return EMAIL_SENT;
 }
@@ -222,7 +234,7 @@ async function requestPasswordReset(ctx: AuthContext, request: FastifyRequest) {
     return user === undefined ? undefined : issueEmailToken(tx, user.id, 'reset');
   });
   if (token !== undefined) {
-    await sendLetter(ctx, request, resetPasswordLetter(ctx.settings, body.email, token));
+    sendLetter(ctx, request, resetPasswordLetter(ctx.settings, body.email, token));
   }
   return EMAIL_SENT;
 }
@@ -328,12 +340,30 @@ function takeAll(counters: [RateLimiter, string][]): number[] {
   return counters.map(([limiter, key]) => limiter.record(key));
 }
 
-// Сбой отправки не меняет ответ: иначе по ответу было бы видно, отправлялось ли письмо.
-// В журнал только постоянный текст: в ошибке сервиса писем бывают адрес и текст письма.
-async function sendLetter(ctx: AuthContext, request: FastifyRequest, letter: Letter) {
-  try {
-    await ctx.settings.mailer.send(letter);
-  } catch {
-    request.log.error('письмо не отправлено');
+// Письмо уходит в фоне: ответ не ждёт отправки (TASK-030). Почему: SMTP-сервер отвечает
+// сотни миллисекунд, а при сбое до предела времени (smtp-mailer.ts). Письмо сброса пароля
+// уходит, только если пользователь есть, поэтому по времени ответа было бы видно, есть ли он
+// и удалась ли отправка. Сбой отправки ответ тоже не меняет.
+// Цена: письмо, не отправленное к моменту остановки сервера, теряется; человек запросит
+// его повторно (повтор письма, «Забыли пароль»).
+// В журнал постоянный текст и только коды ошибки (mailErrorSummary): в тексте ошибки сервиса
+// писем бывают адрес и куски письма.
+//
+// Общий предел писем исчерпан: письмо не уходит, ответ тот же (иначе по ответу было бы видно,
+// что письмо должно было уйти, то есть что пользователь есть). Предупреждение в журнал
+// один раз за окно, без адресов: оператор видит, что письма перестали уходить.
+function sendLetter(ctx: AuthContext, request: FastifyRequest, letter: Letter): void {
+  const decision = ctx.letterBudget.take();
+  if (!decision.allowed) {
+    if (decision.warn) {
+      request.log.warn(
+        { mailLimit: decision.window, limit: decision.limit },
+        'общий предел писем исчерпан: письма не отправляются до конца окна',
+      );
+    }
+    return;
   }
+  ctx.settings.mailer.send(letter).catch((error: unknown) => {
+    request.log.error({ mail: mailErrorSummary(error) }, 'письмо не отправлено');
+  });
 }

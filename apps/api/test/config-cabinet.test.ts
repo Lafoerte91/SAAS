@@ -19,6 +19,7 @@ describe('loadConfig: CABINET_URL, CABINET_ORIGINS, SERVICE_NAME', () => {
       url: 'https://app.example.test',
       origins: ['https://app.example.test'],
       serviceName: 'Сервис',
+      mailLimits: { hourly: 60, daily: 300 },
     });
   });
 
@@ -34,6 +35,7 @@ describe('loadConfig: CABINET_URL, CABINET_ORIGINS, SERVICE_NAME', () => {
       url: 'https://app.example.test',
       origins: ['https://app.example.test', 'http://localhost:5173'],
       serviceName: 'Мой сервис',
+      mailLimits: { hourly: 60, daily: 300 },
     });
   });
 

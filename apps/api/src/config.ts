@@ -195,6 +195,59 @@ const publicUrlSchema = z
   .transform(parseOrigin)
   .pipe(z.string({ error: publicUrlError }).startsWith('https://', { error: publicUrlError }));
 
+// Настройки писем по SMTP (TASK-030). Ни в одном значении нет переводов строки: логин и адреса
+// уходят в команды SMTP и заголовки письма, и перевод строки дал бы подставить свою команду
+// или заголовок. В текст ошибки значения не подставляются: в пароль и заголовок мог попасть секрет.
+const noLineBreaks = (value: string) => !/[\r\n]/.test(value);
+const smtpHostSchema = z
+  .string()
+  .trim()
+  .regex(/^[A-Za-z0-9.-]+$/, { error: 'ожидается имя узла, например smtp.example.ru' });
+const smtpUserSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .refine(noLineBreaks, { error: 'перевод строки в логине не допускается' });
+const smtpPasswordSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .refine(noLineBreaks, { error: 'перевод строки в ключе не допускается' })
+  .transform((value) => new Secret(value));
+const smtpFromSchema = z.email({ error: 'ожидается адрес почты, например noreply@example.ru' });
+
+// SMTP_EXTRA_HEADER: «X-Имя: значение». Только заголовки X-... (сервис писем сохраняет только
+// их, docs/research/email-service.md), значение из видимых символов ASCII.
+// Почему настройкой, а не в коде: заголовок свой у каждого сервиса писем (у Unisender Go
+// это X-UNISENDER-GO), а код не должен зависеть от того, какой сервис выбран.
+const MAX_EXTRA_HEADER_LENGTH = 900;
+const extraHeaderError =
+  'ожидается «X-Имя: значение» до 900 символов, имя из латиницы, цифр и -, ' +
+  'значение из символов ASCII';
+function parseExtraHeader(value: string): { name: string; value: string } | null {
+  const match = /^(X-[A-Za-z0-9-]+):[ \t]*([\x21-\x7e][\x20-\x7e]*)$/.exec(value.trim());
+  if (match?.[1] === undefined || match[2] === undefined) {
+    return null;
+  }
+  // Строка письма не длиннее 998 символов (RFC 5322), заголовок не переносится: берём с запасом.
+  if (value.length > MAX_EXTRA_HEADER_LENGTH) {
+    return null;
+  }
+  return { name: match[1], value: match[2].trimEnd() };
+}
+const extraHeaderSchema = z
+  .string()
+  .transform(parseExtraHeader)
+  .pipe(
+    z.custom<{ name: string; value: string }>((value) => value !== null, {
+      error: extraHeaderError,
+    }),
+  );
+
+// Общие пределы писем по умолчанию: с запасом к ожидаемым «десяткам–сотням писем в месяц»
+// (docs/research/email-service.md) и далеко от тарифа 6 000 в месяц.
+export const defaultMailLimits = { hourly: 60, daily: 300 } as const;
+
 // Схема переменных окружения сервера.
 // Переменные всегда приходят строками, поэтому PORT превращаем в число через coerce.
 const envSchema = z.object({
@@ -206,12 +259,28 @@ const envSchema = z.object({
   CABINET_URL: originSchema.optional(),
   CABINET_ORIGINS: originListSchema,
   // Название сервиса в письмах. Пока владелец не выбрал название (ТЗ 14.1), общее слово.
-  SERVICE_NAME: z.string().trim().min(1).max(100).default('Сервис'),
+  // Без переводов строки: название уходит в тему и имя отправителя письма (Н-3, TASK-030).
+  SERVICE_NAME: z
+    .string()
+    .trim()
+    .min(1)
+    .max(100)
+    .refine(noLineBreaks, { error: 'перевод строки в названии не допускается' })
+    .default('Сервис'),
   // Маршрут разработки «последние письма» (TASK-020). Только точные значения true и false.
   DEV_LETTERS: z.enum(['true', 'false']).default('false'),
   BOT_TOKEN_ENCRYPTION_KEY: encryptionKeySchema.optional(),
   PUBLIC_URL: publicUrlSchema.optional(),
   NODE_ENV: z.string().optional(),
+  // Общие пределы отправленных писем на весь сервер (С-1, TASK-030): каждое письмо платное.
+  MAIL_HOURLY_LIMIT: z.coerce.number().int().min(1).max(10_000).default(defaultMailLimits.hourly),
+  MAIL_DAILY_LIMIT: z.coerce.number().int().min(1).max(100_000).default(defaultMailLimits.daily),
+  SMTP_HOST: smtpHostSchema.optional(),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).optional(),
+  SMTP_USER: smtpUserSchema.optional(),
+  SMTP_PASSWORD: smtpPasswordSchema.optional(),
+  SMTP_FROM: smtpFromSchema.optional(),
+  SMTP_EXTRA_HEADER: extraHeaderSchema.optional(),
 });
 
 // Настройки кабинета для входа (TASK-019).
@@ -221,7 +290,11 @@ export type CabinetSettings = {
   // Точный список значений заголовка Origin, с которых принимаются изменяющие запросы (ТЗ 11).
   origins: string[];
   serviceName: string;
+  // Сколько писем сервер отправляет всего за час и за сутки, сверх этого письма не уходят.
+  mailLimits: MailLimits;
 };
+
+export type MailLimits = { hourly: number; daily: number };
 
 // Настройки ботов клиента (TASK-024).
 export type BotsSettings = {
@@ -229,6 +302,20 @@ export type BotsSettings = {
   encryptionKey: Secret;
   // Публичный адрес сервера без / на конце: из него собирается адрес вебхука бота.
   publicUrl: string;
+};
+
+// Отправка писем по SMTP (TASK-030).
+export type MailSettings = {
+  host: string;
+  // 465: неявный TLS, любой другой: обязательный STARTTLS (smtp-mailer.ts).
+  port: number;
+  user: string;
+  password: Secret;
+  // Адрес отправителя; имя отправителя: SERVICE_NAME.
+  from: string;
+  fromName: string;
+  // Дополнительный заголовок каждого письма, например настройки сервиса писем.
+  extraHeader?: { name: string; value: string };
 };
 
 export type Config = {
@@ -250,6 +337,8 @@ export type Config = {
   // причина в botsDisabledReason. Сервер при этом работает (критерий TASK-024).
   bots?: BotsSettings;
   botsDisabledReason?: string;
+  // Нет поля: настройки SMTP не заданы, письма уходят в заглушку в памяти.
+  mail?: MailSettings;
 };
 
 // Отдельный класс ошибки: по нему server.ts отличает неверные настройки от прочих сбоев.
@@ -305,12 +394,17 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     config.database = result.data.DATABASE_URL;
   }
   Object.assign(config, botsSettings(result.data.BOT_TOKEN_ENCRYPTION_KEY, result.data.PUBLIC_URL));
+  const mail = mailSettings(result.data);
+  if (mail !== undefined) {
+    config.mail = mail;
+  }
   const cabinetUrl = result.data.CABINET_URL;
   if (cabinetUrl !== undefined) {
     config.cabinet = {
       url: cabinetUrl,
       origins: result.data.CABINET_ORIGINS ?? [cabinetUrl],
       serviceName: result.data.SERVICE_NAME,
+      mailLimits: { hourly: result.data.MAIL_HOURLY_LIMIT, daily: result.data.MAIL_DAILY_LIMIT },
     };
   }
   return config;
@@ -361,6 +455,50 @@ export function loadDatabaseSettings(
     throw new ConfigError(`Неверные настройки:\n  ${name}: не задана`);
   }
   return result.data;
+}
+
+// Без этих переменных письма по SMTP не отправить. SMTP_EXTRA_HEADER необязательна.
+export const requiredMailSettings = [
+  'SMTP_HOST',
+  'SMTP_PORT',
+  'SMTP_USER',
+  'SMTP_PASSWORD',
+  'SMTP_FROM',
+] as const;
+
+// Настройки писем: заданы все обязательные или ни одной (TASK-030). Частичный набор скорее
+// опечатка в .env: сервер с ним молча слал бы письма в заглушку, поэтому лучше не запуститься.
+// В тексте ошибки только имена переменных, без значений.
+function mailSettings(data: ParsedEnv): MailSettings | undefined {
+  const allNames = [...requiredMailSettings, 'SMTP_EXTRA_HEADER'] as const;
+  if (allNames.every((name) => data[name] === undefined)) {
+    return undefined;
+  }
+  const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASSWORD, SMTP_FROM } = data;
+  if (
+    SMTP_HOST === undefined ||
+    SMTP_PORT === undefined ||
+    SMTP_USER === undefined ||
+    SMTP_PASSWORD === undefined ||
+    SMTP_FROM === undefined
+  ) {
+    const missing = requiredMailSettings.filter((name) => data[name] === undefined);
+    throw new ConfigError(
+      `Неверные настройки сервера:\n  SMTP: настройки писем заданы не все, не задано ${missing.join(', ')}`,
+    );
+  }
+  const settings: MailSettings = {
+    host: SMTP_HOST,
+    port: SMTP_PORT,
+    user: SMTP_USER,
+    password: SMTP_PASSWORD,
+    from: SMTP_FROM,
+    fromName: data.SERVICE_NAME,
+  };
+  if (data.SMTP_EXTRA_HEADER !== undefined) {
+    settings.extraHeader = data.SMTP_EXTRA_HEADER;
+  }
+  return settings;
 }
 
 // Боты включены, только если заданы и ключ, и адрес. Иначе причина для журнала и ответа

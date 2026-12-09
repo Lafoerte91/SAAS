@@ -1255,3 +1255,226 @@ describe('журнал', () => {
     expect(text).not.toContain('$argon2id');
   });
 });
+
+// TASK-030: настоящий сервис писем отвечает сотни миллисекунд и может зависнуть или упасть.
+// Ответ регистрации и сброса пароля не должен ждать отправку: иначе по времени ответа было бы
+// видно, есть ли такой пользователь (письмо уходит только ему) и удалась ли отправка.
+describe('отправка письма не задерживает ответ (TASK-030)', () => {
+  // Заглушка, у которой отправка не заканчивается никогда.
+  function hangingApp() {
+    const calls: string[] = [];
+    const mailer = {
+      send: (letter: { to: string }) => {
+        calls.push(letter.to);
+        return new Promise<void>(() => undefined);
+      },
+    };
+    const logs = captureLogs();
+    const app = buildApp({
+      logLevel: 'info',
+      logStream: logs.stream,
+      cabinet: { url: ORIGIN, origins: [ORIGIN], serviceName: 'Т', mailer },
+    });
+    opened.push(app);
+    return { app, calls, logs };
+  }
+
+  it('регистрация новой и занятой почты: ответ приходит, хотя отправка не закончилась', async () => {
+    const { app, calls } = hangingApp();
+    const email = newEmail();
+
+    const first = await post(app, '/api/auth/register', { email, password: PASSWORD });
+    const second = await post(app, '/api/auth/register', { email, password: PASSWORD });
+
+    expect(first.json()).toEqual(EMAIL_SENT);
+    expect(second.json()).toEqual(EMAIL_SENT);
+    expect(calls).toEqual([email, email]);
+  });
+
+  it('сброс пароля есть и нет пользователя, повтор письма: ответ приходит, не дожидаясь отправки', async () => {
+    const { app, calls } = hangingApp();
+    const email = newEmail();
+    await post(app, '/api/auth/register', { email, password: PASSWORD });
+
+    const known = await post(app, '/api/auth/request-password-reset', { email });
+    const unknown = await post(app, '/api/auth/request-password-reset', { email: newEmail() });
+    const resend = await post(app, '/api/auth/resend-verification', { email });
+
+    expect(known.json()).toEqual(EMAIL_SENT);
+    expect(unknown.json()).toEqual(EMAIL_SENT);
+    expect(resend.json()).toEqual(EMAIL_SENT);
+    expect(calls).toEqual([email, email, email]);
+  });
+
+  it('сбой отправки: в журнале код ошибки, без адреса, текста ответа сервера и письма', async () => {
+    const logs = captureLogs();
+    const failingMailer = {
+      send: async () => {
+        throw Object.assign(new Error('550 broken@example.test: no such user'), {
+          code: 'EENVELOPE',
+          responseCode: 550,
+          response: '550 5.1.1 <broken@example.test> no such user',
+        });
+      },
+    };
+    const app = buildApp({
+      logLevel: 'info',
+      logStream: logs.stream,
+      cabinet: { url: ORIGIN, origins: [ORIGIN], serviceName: 'Т', mailer: failingMailer },
+    });
+    opened.push(app);
+    const email = newEmail();
+
+    const response = await post(app, '/api/auth/register', { email, password: PASSWORD });
+
+    expect(response.json()).toEqual(EMAIL_SENT);
+    await vi.waitFor(() => expect(logs.text()).toContain('письмо не отправлено'));
+    const text = logs.text();
+    expect(text).toContain('EENVELOPE');
+    expect(text).toContain('550');
+    expect(text).not.toContain(email);
+    expect(text).not.toContain('broken@example.test');
+    expect(text).not.toContain('#token=');
+  });
+});
+
+// После возврата security (С-1, docs/security/TASK-030.md): каждое письмо платное, поэтому
+// у сервера общий предел отправленных писем в час и в сутки. Считаются только письма,
+// которые действительно уходят. Сверх предела письмо не уходит, ответ тот же,
+// в журнале одно предупреждение за окно, без адресов.
+describe('общий предел отправленных писем в час и в сутки (TASK-030)', () => {
+  const HOUR = 3_600_000;
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function limitedApp(mailLimits: { hourly: number; daily: number }) {
+    const mailer = new MemoryMailer();
+    const logs = captureLogs();
+    const app = buildApp({
+      logLevel: 'info',
+      logStream: logs.stream,
+      cabinet: { url: ORIGIN, origins: [ORIGIN], serviceName: 'Т', mailer, mailLimits },
+    });
+    opened.push(app);
+    return { app, mailer, logs };
+  }
+
+  // Регистрация новой почты с отдельного IP: пределы по IP и почте не мешают.
+  async function registerFrom(app: FastifyInstance, index: number, email = newEmail()) {
+    const response = await post(
+      app,
+      '/api/auth/register',
+      { email, password: PASSWORD },
+      {
+        ip: `10.30.${index}.1`,
+      },
+    );
+    return { response, email };
+  }
+
+  const warnings = (logs: LogCapture) =>
+    logs.lines.filter((line) => line.includes('общий предел писем'));
+
+  it('часовой предел: сверх него письмо не уходит, ответ тот же, одно предупреждение без адресов', async () => {
+    const test = limitedApp({ hourly: 3, daily: 100 });
+    const results = [];
+    for (let index = 0; index < 5; index += 1) {
+      results.push(await registerFrom(test.app, index));
+    }
+
+    for (const { response } of results) {
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual(EMAIL_SENT);
+    }
+    expect(test.mailer.sent.map((letter) => letter.to)).toEqual(
+      results.slice(0, 3).map((result) => result.email),
+    );
+    expect(warnings(test.logs)).toHaveLength(1);
+    expect(warnings(test.logs)[0]).toMatch(/"level":40/);
+    for (const { email } of results) {
+      expect(test.logs.text()).not.toContain(email);
+    }
+  });
+
+  it('запросы без письма (сброс на неизвестную почту) предел не тратят', async () => {
+    const test = limitedApp({ hourly: 2, daily: 100 });
+    for (let index = 0; index < 5; index += 1) {
+      await post(
+        test.app,
+        '/api/auth/request-password-reset',
+        { email: newEmail() },
+        {
+          ip: `10.31.${index}.1`,
+        },
+      );
+    }
+
+    await registerFrom(test.app, 50);
+    await registerFrom(test.app, 51);
+
+    expect(test.mailer.sent).toHaveLength(2);
+    expect(warnings(test.logs)).toHaveLength(0);
+  });
+
+  it('суточный предел держит и после смены часового окна; через сутки письма снова уходят', async () => {
+    const realNow = Date.now.bind(Date);
+    let shift = 0;
+    vi.spyOn(Date, 'now').mockImplementation(() => realNow() + shift);
+    const test = limitedApp({ hourly: 2, daily: 3 });
+
+    await registerFrom(test.app, 1);
+    await registerFrom(test.app, 2);
+    await registerFrom(test.app, 3); // сверх часового
+    shift = HOUR + 60_000;
+    await registerFrom(test.app, 4); // новый час: третье письмо за сутки
+    const overDaily = await registerFrom(test.app, 5); // сверх суточного
+
+    expect(overDaily.response.json()).toEqual(EMAIL_SENT);
+    expect(test.mailer.sent).toHaveLength(3);
+    // По одному предупреждению на каждое исчерпанное окно: часовое, затем суточное.
+    expect(warnings(test.logs)).toHaveLength(2);
+    expect(warnings(test.logs)[1]).toContain('daily');
+
+    shift = 24 * HOUR + 2 * 60_000;
+    await registerFrom(test.app, 6);
+    expect(test.mailer.sent).toHaveLength(4);
+  });
+
+  it('сброс пароля: есть пользователь или нет, предел исчерпан или нет: ответ одинаковый', async () => {
+    const test = limitedApp({ hourly: 1, daily: 100 });
+    const { email } = await registerFrom(test.app, 1); // единственное письмо часа
+
+    const known = await post(
+      test.app,
+      '/api/auth/request-password-reset',
+      { email },
+      {
+        ip: '10.32.0.1',
+      },
+    );
+    const unknown = await post(
+      test.app,
+      '/api/auth/request-password-reset',
+      { email: newEmail() },
+      {
+        ip: '10.32.0.2',
+      },
+    );
+
+    expect(known.statusCode).toBe(200);
+    expect(known.body).toBe(unknown.body);
+    expect(test.mailer.sent).toHaveLength(1);
+  });
+
+  it('без настройки mailLimits: 60 писем в час', async () => {
+    const test = newApp();
+    for (let index = 0; index < 61; index += 1) {
+      await registerFrom(test.app, index);
+    }
+
+    expect(test.mailer.sent).toHaveLength(60);
+    expect(warnings(test.logs)).toHaveLength(1);
+  }, 120_000);
+});

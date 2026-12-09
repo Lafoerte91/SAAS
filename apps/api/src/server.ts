@@ -5,7 +5,7 @@ import { defaultCabinetDir, loadCabinetFiles, type CabinetFiles } from './cabine
 import { startCleanupWorker } from './cleanup.ts';
 import type { ServerDatabase } from './db/connection.ts';
 import type { ServerQueue } from './db/queue.ts';
-import { MemoryMailer } from './modules/auth/mailer.ts';
+import { chooseMailer } from './modules/auth/choose-mailer.ts';
 import type { BotsRuntime } from './modules/bots/runtime.ts';
 import { startUpdateWorker } from './modules/conversations/process-update.ts';
 import { startReplyWorker } from './modules/conversations/send-reply.ts';
@@ -54,15 +54,18 @@ async function cabinetFilesIfProduction(config: Config): Promise<CabinetFiles | 
 }
 
 // Маршруты кабинета (/api) подключаются, только если задан CABINET_URL.
-// Письма пока уходят в заглушку в памяти: настоящий сервис писем появится после ответа на В-7.
-// DEV_LETTERS=true (не на боевом сервере): письма заглушки видны по GET /api/dev/letters.
+// Письма: по SMTP, если заданы настройки SMTP_*, иначе в заглушку в памяти (TASK-030).
+// DEV_LETTERS=true (не на боевом сервере, без SMTP): письма заглушки видны по GET /api/dev/letters.
 function cabinetOptions(config: Config, bots: BotsRuntime | undefined): { cabinet?: ApiSettings } {
   if (config.cabinet === undefined) {
     return {};
   }
-  const mailer = new MemoryMailer();
-  const devLetters = config.devLetters ? { devLetters: mailer } : {};
-  return { cabinet: { ...config.cabinet, mailer, ...devLetters, ...(bots ? { bots } : {}) } };
+  const { mailer, devLetters, warning } = chooseMailer(config);
+  if (warning !== undefined) {
+    console.warn(warning);
+  }
+  const devLettersOption = devLetters !== undefined ? { devLetters } : {};
+  return { cabinet: { ...config.cabinet, mailer, ...devLettersOption, ...(bots ? { bots } : {}) } };
 }
 
 // Боты клиента (TASK-024): нужны кабинет, база, ключ шифрования и публичный адрес.
