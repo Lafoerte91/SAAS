@@ -10,6 +10,7 @@ import { users } from '../src/db/index.ts';
 import { MemoryMailer } from '../src/modules/auth/mailer.ts';
 import { RateLimiter } from '../src/modules/auth/rate-limiter.ts';
 import { createProductTestDatabase, type ProductTestDatabase } from './helpers/product-database.ts';
+import { productionEnv } from './helpers/production-env.ts';
 
 // tester, TASK-020: граничные случаи серверной части задачи.
 // - GET /api/dev/letters: настоящий запуск server.ts при NODE_ENV=production и DEV_LETTERS=true;
@@ -119,12 +120,8 @@ describe('GET /api/dev/letters: выключен', () => {
   });
 
   it('настройки NODE_ENV=production и DEV_LETTERS=true дают приложение без маршрута: 404, писем нет', async () => {
-    const config = loadConfig({
-      DATABASE_URL: 'postgres://saas_app:pw@127.0.0.1:5432/saas',
-      CABINET_URL: ORIGIN,
-      DEV_LETTERS: 'true',
-      NODE_ENV: 'production',
-    });
+    // TASK-026: при NODE_ENV=production обязателен полный набор настроек боевого сервера.
+    const config = loadConfig({ ...productionEnv, DEV_LETTERS: 'true' });
     const mailer = new MemoryMailer();
     await mailer.send({ to: 'a@example.test', subject: 'тема', text: 'secret_link_token' });
     const app = buildApp({
@@ -148,7 +145,9 @@ describe('GET /api/dev/letters: выключен', () => {
   it.each(['production', 'PRODUCTION', 'test', undefined])(
     'DEV_LETTERS не задан, NODE_ENV=%s: выключен',
     (nodeEnv) => {
-      const env: Record<string, string | undefined> = { NODE_ENV: nodeEnv };
+      // TASK-026: при NODE_ENV=production без полного набора настроек сервер не запускается.
+      const base = nodeEnv === 'production' ? productionEnv : {};
+      const env: Record<string, string | undefined> = { ...base, NODE_ENV: nodeEnv };
       expect(loadConfig(env).devLetters).toBe(false);
     },
   );
@@ -234,17 +233,52 @@ async function getFromRealServer(
   }
 }
 
+// Запускает server.ts и ждёт, пока процесс завершится сам (сервер не должен подняться).
+function runUntilExit(
+  env: Record<string, string>,
+): Promise<{ exitCode: number | null; stderr: string }> {
+  const childEnv: Record<string, string | undefined> = {
+    ...process.env,
+    HOST: '127.0.0.1',
+    // Порт не откроется: сервер завершится раньше, на проверке настроек.
+    PORT: '1',
+    LOG_LEVEL: 'silent',
+    DATABASE_URL: 'postgres://saas_app:pw@127.0.0.1:1/saas',
+    CABINET_URL: ORIGIN,
+    ...env,
+  };
+  // Настройки боевого сервера из окружения машины, где идут тесты, сюда не попадают.
+  for (const name of ['TRUST_PROXY', 'PUBLIC_URL', 'BOT_TOKEN_ENCRYPTION_KEY', 'CABINET_ORIGINS']) {
+    delete childEnv[name];
+  }
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, ['--import', 'tsx', serverFile], { env: childEnv });
+    let stderr = '';
+    child.stderr.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString();
+    });
+    const timer = setTimeout(() => child.kill(), processLimit);
+    // close, а не exit: к этому моменту stderr прочитан до конца.
+    child.once('close', (code) => {
+      clearTimeout(timer);
+      resolve({ exitCode: code, stderr });
+    });
+  });
+}
+
 describe.concurrent('GET /api/dev/letters: запуск server.ts отдельным процессом', () => {
+  // TASK-026: боевой сервер без полного набора настроек не запускается вовсе, а с полным
+  // набором ему нужна живая база (очередь ботов), поэтому маршрут писем здесь проверяется
+  // так: сервер с DEV_LETTERS=true при NODE_ENV=production не поднимается без настроек
+  // боевого сервера. Что DEV_LETTERS при полном наборе не действует, проверяет
+  // in-process тест выше (loadConfig + buildApp).
   it(
-    'NODE_ENV=production и DEV_LETTERS=true: маршрута нет (404)',
+    'NODE_ENV=production и DEV_LETTERS=true без настроек боевого сервера: не запускается (код 1)',
     { timeout: processLimit + 15_000 },
     async () => {
-      const result = await getFromRealServer(
-        { NODE_ENV: 'production', DEV_LETTERS: 'true' },
-        '/api/dev/letters',
-      );
-      expect(result.status).toBe(404);
-      expect(result.body).not.toContain('letters');
+      const result = await runUntilExit({ NODE_ENV: 'production', DEV_LETTERS: 'true' });
+      expect(result.exitCode).toBe(1);
+      expect(result.stderr).toMatch(/TRUST_PROXY: обязательна при NODE_ENV=production/);
     },
   );
 

@@ -4,6 +4,7 @@ import { devLettersResponseSchema } from '@saas/shared';
 import { buildApp } from '../src/app.ts';
 import { ConfigError, loadConfig } from '../src/config.ts';
 import { MemoryMailer } from '../src/modules/auth/mailer.ts';
+import { productionEnv } from './helpers/production-env.ts';
 
 // TASK-020: маршрут разработки «последние письма» (письма из заглушки MemoryMailer).
 // Включается настройкой DEV_LETTERS=true, по умолчанию выключен, при NODE_ENV=production
@@ -51,7 +52,8 @@ describe('loadConfig: DEV_LETTERS', () => {
   });
 
   it('DEV_LETTERS=true при NODE_ENV=production: маршрут не подключается', () => {
-    const config = loadConfig({ ...withCabinet, DEV_LETTERS: 'true', NODE_ENV: 'production' });
+    // TASK-026: при NODE_ENV=production обязателен полный набор настроек боевого сервера.
+    const config = loadConfig({ ...productionEnv, DEV_LETTERS: 'true' });
     expect(config.devLetters).toBe(false);
   });
 

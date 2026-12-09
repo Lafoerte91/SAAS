@@ -1,0 +1,153 @@
+# Боевой сервер (TASK-026). Инструкция для запуска: docs/deploy.md.
+# Запуск: docker compose -f docker-compose.prod.yml up -d --build
+# Значения берутся из файла .env рядом с этим файлом (образец: .env.production.example).
+# Секреты только в .env на сервере, в этом файле их нет.
+#
+# Службы:
+#   db       PostgreSQL 18, данные в томе db-data, наружу порт не открыт.
+#   migrate  одноразовая: миграции, схема очереди и права, роль-владелец saas_owner.
+#   app      сервер приложения, роль saas_app; стартует только после успешного migrate.
+#   proxy    Caddy: HTTPS, пределы частоты и размера; единственный, кто слушает 80 и 443.
+name: saas
+
+# Журналы контейнеров: не больше 5 файлов по 10 МБ на службу, иначе они растут без предела
+# и со временем занимают весь диск.
+x-logging: &logging
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: '5'
+
+x-app-image: &app-image
+  build:
+    context: .
+    target: app
+  image: saas-app:latest
+  # То же, что x-logging: вложенное слияние (<<) внутри слияния не используем.
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: '5'
+
+services:
+  db:
+    image: postgres:18.7-alpine
+    restart: unless-stopped
+    <<: *logging
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?задайте POSTGRES_USER в .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?задайте POSTGRES_PASSWORD в .env}
+      POSTGRES_DB: ${POSTGRES_DB:?задайте POSTGRES_DB в .env}
+      # Пароли ролей saas_owner и saas_app: их задаёт init-roles.sh при первом запуске
+      # (когда том db-data пустой). Смена в .env потом сама пароли в базе не меняет.
+      SAAS_OWNER_PASSWORD: ${SAAS_OWNER_PASSWORD:?задайте SAAS_OWNER_PASSWORD в .env}
+      SAAS_APP_PASSWORD: ${SAAS_APP_PASSWORD:?задайте SAAS_APP_PASSWORD в .env}
+    volumes:
+      # С версии 18 образ хранит данные в /var/lib/postgresql (не в .../data).
+      - db-data:/var/lib/postgresql
+      # Роли и права (TASK-014): образ выполняет скрипт один раз, на пустом томе.
+      - ./apps/api/db-init/init-roles.sh:/docker-entrypoint-initdb.d/10-init-roles.sh:ro
+      - ./apps/api/db-init/roles.sql:/db-init/roles.sql:ro
+    # Порт базы наружу не открыт (нет ports): к ней ходят только migrate и app по сети backend.
+    networks:
+      - backend
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    <<: *app-image
+    # Пароли из .env записываются в адрес как есть: создавайте их командой
+    # openssl rand -hex 24 (только цифры и буквы a-f, в адресе их не нужно кодировать).
+    environment:
+      MIGRATION_DATABASE_URL: postgres://saas_owner:${SAAS_OWNER_PASSWORD:?задайте SAAS_OWNER_PASSWORD в .env}@db:5432/${POSTGRES_DB:?задайте POSTGRES_DB в .env}
+    command:
+      [
+        'node',
+        '--experimental-strip-types',
+        '--disable-warning=ExperimentalWarning',
+        'apps/api/src/db/run-migrate.ts',
+      ]
+    # Одноразовая: выполнилась и завершилась. Проверка «жив ли сервер» ей не нужна.
+    restart: 'no'
+    healthcheck:
+      disable: true
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - backend
+
+  app:
+    <<: *app-image
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      # Внутри контейнера сервер слушает все адреса, но порт наружу не открыт:
+      # к нему ходит только proxy по сети backend.
+      HOST: 0.0.0.0
+      PORT: '3000'
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DATABASE_URL: postgres://saas_app:${SAAS_APP_PASSWORD:?задайте SAAS_APP_PASSWORD в .env}@db:5432/${POSTGRES_DB:?задайте POSTGRES_DB в .env}
+      # Кабинет, API и вебхуки на одном домене.
+      CABINET_URL: https://${DOMAIN:?задайте DOMAIN в .env}
+      CABINET_ORIGINS: https://${DOMAIN:?задайте DOMAIN в .env}
+      PUBLIC_URL: https://${DOMAIN:?задайте DOMAIN в .env}
+      SERVICE_NAME: ${SERVICE_NAME:-}
+      BOT_TOKEN_ENCRYPTION_KEY: ${BOT_TOKEN_ENCRYPTION_KEY:?задайте BOT_TOKEN_ENCRYPTION_KEY в .env}
+      # Сервер верит заголовку X-Forwarded-For только от прокси: его адрес закреплён ниже.
+      TRUST_PROXY: 172.31.240.10
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    # docker stop ждёт столько, прежде чем снять процесс: сервер дожидается начатых запросов
+    # и задач очереди (до 10 с, src/db/queue.ts).
+    stop_grace_period: 30s
+    networks:
+      - backend
+
+  proxy:
+    build:
+      context: .
+      target: proxy
+    image: saas-proxy:latest
+    restart: unless-stopped
+    <<: *logging
+    environment:
+      DOMAIN: ${DOMAIN:?задайте DOMAIN в .env}
+      ACME_EMAIL: ${ACME_EMAIL:?задайте ACME_EMAIL в .env}
+    ports:
+      - '80:80'
+      - '443:443'
+      # HTTP/3 (QUIC) идёт по UDP.
+      - '443:443/udp'
+    volumes:
+      # Сертификаты и ключи Caddy: том нельзя удалять, иначе сертификат придётся получать заново.
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      app:
+        condition: service_healthy
+    networks:
+      backend:
+        # Постоянный адрес прокси: его перечисляет TRUST_PROXY у app.
+        ipv4_address: 172.31.240.10
+
+networks:
+  backend:
+    ipam:
+      config:
+        # Своя подсеть, чтобы адрес прокси был постоянным. Сеть не internal:
+        # серверу нужен выход в интернет (Telegram Bot API).
+        - subnet: 172.31.240.0/24
+
+volumes:
+  db-data:
+  caddy-data:
+  caddy-config:

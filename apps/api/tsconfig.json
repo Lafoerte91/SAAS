@@ -1,4 +1,10 @@
 {
   "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // TASK-026: на сервере код запускает сам Node (npm run start), стирая типы без сборки.
+    // Node умеет стирать только «стираемый» синтаксис: без enum, namespace и параметров-свойств
+    // в конструкторе. Эта настройка заставляет tsc ловить такой синтаксис заранее.
+    "erasableSyntaxOnly": true
+  },
   "include": ["src", "test", "vitest.config.ts"]
 }

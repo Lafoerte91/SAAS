@@ -1,6 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import type { HealthResponse } from '@saas/shared';
 import { registerApi, type ApiSettings } from './api.ts';
+import { registerCabinetPages, type CabinetFiles } from './cabinet-pages.ts';
 import type { LogLevel } from './config.ts';
 import { handleFrameworkError, registerErrorHandlers } from './error-handlers.ts';
 import { loggerOptions, type LogStream } from './logger.ts';
@@ -15,6 +16,9 @@ export type AppOptions = {
   trustProxy?: string[];
   // Настройки кабинета. Не заданы: маршруты /api не подключаются (так каркас собирают тесты).
   cabinet?: ApiSettings;
+  // Файлы собранного кабинета (TASK-026). Заданы только на боевом сервере:
+  // в разработке кабинет раздаёт Vite.
+  cabinetFiles?: CabinetFiles;
 };
 
 // Сборка приложения отдельно от запуска (server.ts):
@@ -40,6 +44,9 @@ export function buildApp(options: AppOptions = {}): FastifyInstance {
 
   if (options.cabinet !== undefined) {
     registerApi(app, options.cabinet);
+  }
+  if (options.cabinetFiles !== undefined) {
+    registerCabinetPages(app, options.cabinetFiles);
   }
 
   return app;

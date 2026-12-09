@@ -16,7 +16,8 @@ import {
 // На сервере (требование Т-11 docs/security/TASK-012.md): приложение входит ролью saas_app
 // и схему pgboss не создаёт и не меняет (migrate, createSchema, reindex выключены).
 // Схему ставит владелец saas_owner командой pg-boss при развёртывании, права saas_app
-// на неё выдаёт файл apps/api/db-init/queue-grants.sql (порядок в заметках TASK-024).
+// на неё выдаёт файл apps/api/db-init/queue-grants.sql (оба шага в команде migrate,
+// src/db/migrate.ts, TASK-026).
 
 export type ServerQueue = JobQueue &
   JobWorkers &
@@ -71,6 +72,25 @@ export async function createQueue(boss: PgBoss): Promise<ServerQueue> {
   };
 }
 
+// Как pg-boss работает в приложении (роль saas_app). Права saas_app в queue-grants.sql
+// подобраны ровно под эти настройки (TASK-026), тест queue-grants.test.ts запускает
+// pg-boss с ними же. Меняете настройку: прогоните тест, права могут понадобиться другие.
+export const serverQueueBehavior = {
+  // Схему не создаёт и не меняет: это делает владелец saas_owner командой migrate.
+  migrate: false,
+  createSchema: false,
+  // Перестройка индексов (REINDEX) доступна только владельцу таблиц.
+  reindex: false,
+  // Задачи по расписанию (cron): фоновая очистка раз в час (TASK-027).
+  schedule: true,
+  // Явно выключено (так и по умолчанию): история счётчиков требует создавать и удалять
+  // таблицы-разделы queue_stats каждый день, а это может только владелец.
+  persistQueueStats: false,
+  // Явно выключено (так и по умолчанию): предупреждения pg-boss идут в журнал событием,
+  // в таблицу warning не пишутся, прав на неё у приложения нет.
+  persistWarnings: false,
+} as const;
+
 // pg-boss сервера ролью приложения. onError: ошибки фоновых циклов pg-boss (событие error);
 // без слушателя Node.js уронил бы процесс.
 export async function startServerQueue(
@@ -84,11 +104,7 @@ export async function startServerQueue(
     database: settings.database,
     // Функцией, а не строкой: пароль не лежит обычным полем в настройках pg-boss.
     password: () => settings.password.reveal(),
-    migrate: false,
-    createSchema: false,
-    reindex: false,
-    // Задачи по расписанию (cron): фоновая очистка раз в час (TASK-027).
-    schedule: true,
+    ...serverQueueBehavior,
   };
   const boss = new PgBoss(options);
   boss.on('error', onError);

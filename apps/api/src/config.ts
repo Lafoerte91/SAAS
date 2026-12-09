@@ -232,6 +232,9 @@ export type BotsSettings = {
 };
 
 export type Config = {
+  // NODE_ENV=production: боевой сервер (TASK-026). Тогда обязательны настройки из
+  // requiredInProduction, а сервер сам раздаёт собранный кабинет.
+  production: boolean;
   host: string;
   port: number;
   logLevel: LogLevel;
@@ -273,6 +276,13 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     );
     throw new ConfigError(`Неверные настройки сервера:\n${problems.join('\n')}`);
   }
+  const production = result.data.NODE_ENV === 'production';
+  if (production) {
+    const problems = productionProblems(result.data);
+    if (problems.length > 0) {
+      throw new ConfigError(`Неверные настройки сервера:\n${problems.join('\n')}`);
+    }
+  }
   // Маршруты кабинета без базы отвечали бы 500 на каждый запрос: такое сочетание
   // скорее опечатка в .env, чем намерение. Лучше не запуститься и сказать об этом.
   if (result.data.CABINET_URL !== undefined && result.data.DATABASE_URL === undefined) {
@@ -282,6 +292,7 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   }
 
   const config: Config = {
+    production,
     host: result.data.HOST,
     port: result.data.PORT,
     logLevel: result.data.LOG_LEVEL,
@@ -303,6 +314,53 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     };
   }
   return config;
+}
+
+// Без этих переменных боевой сервер не запускается (TASK-026). Почему не «работать урезанным»,
+// как в разработке: без базы и кабинета сервер отвечал бы 404 на всё, без ключа и адреса
+// не работали бы боты, а без TRUST_PROXY все посетители для сервера пришли бы с одного
+// адреса прокси и делили бы один предел частоты на всех.
+const requiredInProduction = [
+  'DATABASE_URL',
+  'CABINET_URL',
+  'CABINET_ORIGINS',
+  'PUBLIC_URL',
+  'BOT_TOKEN_ENCRYPTION_KEY',
+  'TRUST_PROXY',
+] as const;
+
+type ParsedEnv = z.infer<typeof envSchema>;
+
+// Что не так с настройками боевого сервера: строки для текста ошибки, без значений.
+function productionProblems(data: ParsedEnv): string[] {
+  const missing = requiredInProduction.filter((name) => {
+    const value = data[name];
+    // TRUST_PROXY уже разобран в список: «,» или пробелы дают пустой список.
+    return value === undefined || (Array.isArray(value) && value.length === 0);
+  });
+  const problems = missing.map((name) => `  ${name}: обязательна при NODE_ENV=production`);
+  if (data.CABINET_URL !== undefined && !data.CABINET_URL.startsWith('https://')) {
+    problems.push('  CABINET_URL: при NODE_ENV=production только https');
+  }
+  return problems;
+}
+
+// Только адрес базы из переменной name (TASK-026): для команд create-user (DATABASE_URL,
+// роль saas_app) и migrate (MIGRATION_DATABASE_URL, роль-владелец saas_owner).
+// Остальные настройки сервера этим командам не нужны.
+export function loadDatabaseSettings(
+  env: Record<string, string | undefined>,
+  name: 'DATABASE_URL' | 'MIGRATION_DATABASE_URL',
+): DatabaseSettings {
+  const result = databaseUrlSchema.safeParse(withoutEmptyValues(env)[name]);
+  if (!result.success) {
+    const problem = result.error.issues[0]?.message ?? 'неверный адрес';
+    throw new ConfigError(`Неверные настройки:\n  ${name}: ${problem}`);
+  }
+  if (result.data === undefined) {
+    throw new ConfigError(`Неверные настройки:\n  ${name}: не задана`);
+  }
+  return result.data;
 }
 
 // Боты включены, только если заданы и ключ, и адрес. Иначе причина для журнала и ответа

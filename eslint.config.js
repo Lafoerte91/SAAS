@@ -268,7 +268,9 @@ export default defineConfig([
     // Правила Т-1 повторены: этот блок заменяет no-restricted-imports и no-restricted-syntax
     // из блока выше.
     files: apiSourceFiles,
-    ignores: ['apps/api/src/db/**', 'apps/api/src/server.ts'],
+    // Точки входа процессов подключают базу сами: сервер (server.ts) и команда создания
+    // пользователя (create-user.ts, TASK-026). Команда migrate лежит в db/.
+    ignores: ['apps/api/src/db/**', 'apps/api/src/server.ts', 'apps/api/src/create-user.ts'],
     rules: {
       'no-restricted-imports': [
         'error',

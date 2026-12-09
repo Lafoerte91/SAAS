@@ -4,6 +4,8 @@ import { ConfigError, loadConfig } from '../src/config.ts';
 // Значения по умолчанию для настроек, которые здесь не проверяются.
 // botsDisabledReason (TASK-024): без ключа шифрования и публичного адреса боты выключены.
 const defaults = {
+  // TASK-026: без NODE_ENV=production сервер не боевой.
+  production: false,
   logLevel: 'info',
   trustProxy: [],
   devLetters: false,

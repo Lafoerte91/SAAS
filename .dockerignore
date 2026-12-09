@@ -1,0 +1,23 @@
+# Что не попадает в сборку образа (TASK-026).
+# Секреты: файлы .env на сервере читает docker compose, в образ они не нужны.
+.env
+.env.*
+**/.env
+**/.env.*
+
+# Зависимости ставятся внутри образа заново (npm ci), сборки тоже делаются внутри.
+**/node_modules
+**/dist
+coverage
+
+# Тесты, отчёты тестов, документы и служебные папки.
+**/test
+**/e2e
+**/test-results
+**/playwright-report
+docs
+spikes
+.git
+.claude
+.mcp.json
+*.md

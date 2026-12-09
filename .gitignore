@@ -1,6 +1,8 @@
 .env
 .env.*
 !.env.example
+# Образец для боевого сервера (TASK-026), без значений.
+!.env.production.example
 node_modules/
 dist/
 coverage/

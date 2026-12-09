@@ -1,4 +1,8 @@
 {
   "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    // TASK-026: код пакета сервер запускает через Node без сборки (почему: apps/api/tsconfig.json).
+    "erasableSyntaxOnly": true
+  },
   "include": ["src", "test", "vitest.config.ts"]
 }
