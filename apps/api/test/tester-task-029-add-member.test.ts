@@ -250,14 +250,28 @@ describe('tester-task-029: --account', () => {
     const owner = await newOwner();
     const email = newEmail('acc');
 
+    // Форма --account=значение: иначе parseArgs принял бы «-1» за флаг (это отдельный тест ниже).
     const result = await addMember(
-      ['--owner', owner.email, '--email', email, '--account', value],
+      ['--owner', owner.email, '--email', email, `--account=${value}`],
       withPassword,
     );
 
     expect(result.code).toBe(1);
     expect(result.output).toContain(owner.accountId);
     expect(result.output.length).toBeLessThan(2_000);
+    expect(await findUser(email)).toBeUndefined();
+  });
+
+  it('--account -1 через пробел: parseArgs считает «-1» флагом, код 2, ничего не создано', async () => {
+    const owner = await newOwner();
+    const email = newEmail('acc-flag');
+
+    const result = await addMember(
+      ['--owner', owner.email, '--email', email, '--account', '-1'],
+      withPassword,
+    );
+
+    expect(result.code).toBe(2);
     expect(await findUser(email)).toBeUndefined();
   });
 
