@@ -66,10 +66,19 @@ export const restrictiveDeletePolicies: Readonly<Record<string, RestrictiveDelet
   visits: {
     name: 'visits_delete_expired_unlinked',
     using:
-      '((expires_at < now()) AND (NOT (EXISTS ( SELECT 1\n   FROM conversation_visits\n' +
+      '(((expires_at < now()) AND (NOT (EXISTS ( SELECT 1\n   FROM conversation_visits\n' +
       '  WHERE ((conversation_visits.account_id = visits.account_id) AND ' +
-      '(conversation_visits.visit_id = visits.id))))))',
-    reason: 'очистка: только истёкший визит, не привязанный к чату',
+      '(conversation_visits.visit_id = visits.id)))))) OR (EXISTS ( SELECT 1\n' +
+      '   FROM ((conversation_visits\n' +
+      '     JOIN conversations ON (((conversations.account_id = conversation_visits.account_id) AND ' +
+      '(conversations.id = conversation_visits.conversation_id))))\n' +
+      '     JOIN bot_deletions ON (((bot_deletions.account_id = conversations.account_id) AND ' +
+      '(bot_deletions.client_bot_id = conversations.client_bot_id))))\n' +
+      '  WHERE ((conversation_visits.account_id = visits.account_id) AND ' +
+      '(conversation_visits.visit_id = visits.id)))))',
+    reason:
+      'очистка: только истёкший визит, не привязанный к чату; удаление бота (TASK-033): ' +
+      'визит чата бота с отметкой удаления, отметка живёт только в транзакции удаления бота',
   },
   platform_updates: {
     name: 'platform_updates_delete_old',

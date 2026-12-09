@@ -104,6 +104,30 @@ export async function deleteExpiredVisits(
   return deleted.length;
 }
 
+// Удаление бота (TASK-033): удалить визиты его чатов (список даёт модуль чатов,
+// lockChatsAndListVisitsOnlyOfBot). Свежий привязанный визит политика базы
+// visits_delete_expired_unlinked пускает, только пока у бота есть отметка удаления, то есть
+// внутри транзакции удаления бота. Удалилось не всё: ошибка, и вся транзакция откатывается,
+// чтобы бот не исчез, оставив визиты.
+export async function deleteVisitsOfDeletedBot(
+  tx: Transaction,
+  accountId: string,
+  visitIds: string[],
+): Promise<void> {
+  if (visitIds.length === 0) {
+    return;
+  }
+  const deleted = await tx
+    .delete(visits)
+    .where(
+      and(eq(visits.accountId, checkedId(accountId)), inArray(visits.id, visitIds.map(checkedId))),
+    )
+    .returning({ id: visits.id });
+  if (deleted.length !== new Set(visitIds).size) {
+    throw new Error('визиты удаляемого бота удалены не все');
+  }
+}
+
 // Визит для кабинета (TASK-025, «Откуда пришёл»): поля как прислал посетитель.
 export type VisitDetails = {
   id: string;

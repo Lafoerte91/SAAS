@@ -80,6 +80,7 @@ describe('схема продукта, роли и права', () => {
     it('схема продукта: ожидаемые таблицы, пробных таблиц TASK-012 нет', async () => {
       expect(await tableNames()).toEqual([
         'accounts',
+        'bot_deletions',
         'bot_webhooks',
         'client_bots',
         'conversation_visits',
@@ -384,6 +385,48 @@ describe('схема продукта, роли и права', () => {
       ]);
     });
 
+    // TASK-033: события бота и отметка удаления удаляются каскадом вместе с ботом.
+    it('событие и отметка удаления ссылаются на бота с каскадом (TASK-033)', async () => {
+      const definitions = await rows<{ name: string; definition: string }>(sql`
+        select conname as name, pg_get_constraintdef(oid) as definition from pg_constraint
+        where conname in ('platform_updates_client_bot_fk', 'bot_deletions_bot_fk',
+                          'platform_updates_client_bot_check')
+        order by conname`);
+
+      expect(definitions).toEqual([
+        {
+          name: 'bot_deletions_bot_fk',
+          definition:
+            'FOREIGN KEY (account_id, client_bot_id) REFERENCES client_bots(account_id, id) ON DELETE CASCADE',
+        },
+        {
+          name: 'platform_updates_client_bot_check',
+          definition:
+            "CHECK (((client_bot_id IS NULL) OR ((client_bot_id = bot_id) AND (source = ANY (ARRAY['telegram'::text, 'max'::text])))))",
+        },
+        {
+          name: 'platform_updates_client_bot_fk',
+          definition:
+            'FOREIGN KEY (account_id, client_bot_id) REFERENCES client_bots(account_id, id) ON DELETE CASCADE',
+        },
+      ]);
+    });
+
+    // TASK-033: отметка удаления не переживает транзакцию: отложенный триггер на вставку.
+    it('у отметки удаления бота отложенный триггер, функцию saas_app не исполняет', async () => {
+      const triggers = await rows<{ name: string; deferrable: boolean; deferred: boolean }>(sql`
+        select tgname as name, tgdeferrable as deferrable, tginitdeferred as deferred
+        from pg_trigger where tgrelid = 'public.bot_deletions'::regclass and not tgisinternal`);
+      const [execute] = await rows<{ has: boolean }>(sql`
+        select has_function_privilege('saas_app',
+          'public.bot_deletions_require_bot_deleted()', 'EXECUTE') as has`);
+
+      expect(triggers).toEqual([
+        { name: 'bot_deletions_bot_deleted', deferrable: true, deferred: true },
+      ]);
+      expect(execute?.has).toBe(false);
+    });
+
     it('ловит составную ссылку, где account_id стоит в паре не с account_id', async () => {
       await inRolledBackTransaction(database.db, async (tx) => {
         await tx.execute(sql`
@@ -625,7 +668,11 @@ describe('схема продукта, роли и права', () => {
         conversation_visits: ['SELECT', 'INSERT'],
         messages: ['SELECT', 'INSERT'],
         // TASK-027: DELETE только для очистки, политика platform_updates_delete_old.
+        // TASK-033: события бота удаляются вместе с ботом каскадом, нового права не нужно.
         platform_updates: ['SELECT', 'INSERT', 'DELETE'],
+        // TASK-033: отметка удаления бота ставится и читается (политикой визитов),
+        // исчезает только каскадом вместе с ботом.
+        bot_deletions: ['SELECT', 'INSERT'],
       });
     });
 
@@ -699,6 +746,7 @@ describe('схема продукта, роли и права', () => {
       expect(await updatableColumns('service_admins')).toEqual([]);
       expect(await updatableColumns('site_keys')).toEqual([]);
       expect(await updatableColumns('bot_webhooks')).toEqual([]);
+      expect(await updatableColumns('bot_deletions')).toEqual([]);
     });
 
     // TASK-024: аккаунт, мессенджер и номер бота в мессенджере не меняются никогда.

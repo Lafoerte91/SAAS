@@ -92,6 +92,20 @@
       "when": 1796816158161,
       "tag": "0012_privacy_consent",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1796819673659,
+      "tag": "0013_bot_deletions",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1796819681480,
+      "tag": "0014_bot_deletions_grants",
+      "breakpoints": true
     }
   ]
 }

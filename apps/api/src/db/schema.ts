@@ -214,12 +214,16 @@ export const visits = pgTable(
     // Удалять можно только истёкший визит, не привязанный к чату (фоновая очистка, TASK-027).
     // Ограничивающая (restrictive) политика складывается с политикой аккаунта через AND:
     // чужие строки по-прежнему не видны, а свои свежие и привязанные удалить нельзя даже
-    // по ошибке в коде. Привязанный визит это источник чата, он хранится всегда.
+    // по ошибке в коде. Привязанный визит это источник чата, он хранится, пока есть чат.
+    // Второе условие (TASK-033): визит чата бота, который удаляется в этой транзакции
+    // (у бота есть отметка в bot_deletions). Отметка живёт только до удаления бота
+    // в той же транзакции (см. botDeletions), поэтому очистка по расписанию этим путём
+    // свежий визит не удалит. Имя политики прежнее: так drizzle-kit меняет только условие.
     pgPolicy('visits_delete_expired_unlinked', {
       as: 'restrictive',
       for: 'delete',
       to: appRole,
-      using: sql`${table.expiresAt} < now() and not exists (select 1 from "conversation_visits" where "conversation_visits"."account_id" = ${table.accountId} and "conversation_visits"."visit_id" = ${table.id})`,
+      using: sql`(${table.expiresAt} < now() and not exists (select 1 from "conversation_visits" where "conversation_visits"."account_id" = ${table.accountId} and "conversation_visits"."visit_id" = ${table.id})) or exists (select 1 from "conversation_visits" join "conversations" on "conversations"."account_id" = "conversation_visits"."account_id" and "conversations"."id" = "conversation_visits"."conversation_id" join "bot_deletions" on "bot_deletions"."account_id" = "conversations"."account_id" and "bot_deletions"."client_bot_id" = "conversations"."client_bot_id" where "conversation_visits"."account_id" = ${table.accountId} and "conversation_visits"."visit_id" = ${table.id})`,
     }),
   ],
 );
@@ -296,6 +300,28 @@ export const siteBots = pgTable(
     }).onDelete('cascade'),
     check('site_bots_platform_check', sql`${table.platform} in ('telegram', 'max')`),
     accountIsolation('site_bots_account_isolation', table.accountId),
+  ],
+);
+
+// Отметка «бот удаляется в этой транзакции» (TASK-033). Нужна, чтобы при удалении бота
+// стереть свежие визиты его чатов: политика visits_delete_expired_unlinked пускает такой
+// визит, только пока у его бота есть отметка. Отметка удаляется каскадом вместе с ботом.
+// Остаться после фиксации она не может: триггер базы (миграция 0014_bot_deletions_grants.sql)
+// откатывает транзакцию, где отметку поставили, а бота не удалили.
+export const botDeletions = pgTable(
+  'bot_deletions',
+  {
+    accountId: uuid('account_id').notNull(),
+    clientBotId: uuid('client_bot_id').notNull(),
+  },
+  (table) => [
+    primaryKey({ name: 'bot_deletions_pk', columns: [table.accountId, table.clientBotId] }),
+    foreignKey({
+      name: 'bot_deletions_bot_fk',
+      columns: [table.accountId, table.clientBotId],
+      foreignColumns: [clientBots.accountId, clientBots.id],
+    }).onDelete('cascade'),
+    accountIsolation('bot_deletions_account_isolation', table.accountId),
   ],
 );
 
@@ -458,6 +484,10 @@ export const platformUpdates = pgTable(
     source: text('source', { enum: ['telegram', 'max', 'bitrix24', 'amocrm'] }).notNull(),
     // Номер нашего подключения, от которого пришло событие (для Telegram: client_bots.id).
     botId: uuid('bot_id').notNull(),
+    // Бот клиента, если событие пришло от него (TASK-033): тот же номер, что bot_id.
+    // По этой ссылке событие удаляется каскадом сразу вместе с ботом. Почему не ссылка
+    // от bot_id: по ТЗ 9 в таблицу пишут и CRM, и бот сервиса, у них bot_id не бот клиента.
+    clientBotId: uuid('client_bot_id'),
     // Номер события у источника (у Telegram update_id).
     updateId: bigint('update_id', { mode: 'number' }).notNull(),
     payload: jsonb('payload').notNull(),
@@ -472,6 +502,20 @@ export const platformUpdates = pgTable(
       columns: [table.accountId],
       foreignColumns: [accounts.id],
     }).onDelete('cascade'),
+    // Удаление бота удаляет его события (TASK-033). Каскад база выполняет от владельца
+    // таблиц, поэтому политика platform_updates_delete_old его не останавливает, а роли
+    // приложения новое право не нужно: удалить свежее событие можно только вместе с ботом.
+    foreignKey({
+      name: 'platform_updates_client_bot_fk',
+      columns: [table.accountId, table.clientBotId],
+      foreignColumns: [clientBots.accountId, clientBots.id],
+    }).onDelete('cascade'),
+    // Для каскада: найти события бота без просмотра всей таблицы.
+    index('platform_updates_client_bot_idx').on(table.accountId, table.clientBotId),
+    check(
+      'platform_updates_client_bot_check',
+      sql`${table.clientBotId} is null or (${table.clientBotId} = ${table.botId} and ${table.source} in ('telegram', 'max'))`,
+    ),
     // Уникальность (source, bot_id, update_id) из ТЗ 9. account_id впереди по правилу Т-7:
     // подключение принадлежит одному аккаунту, поэтому смысл ключа тот же.
     unique('platform_updates_update_unique').on(

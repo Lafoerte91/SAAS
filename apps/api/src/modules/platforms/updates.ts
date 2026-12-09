@@ -34,6 +34,10 @@ export async function saveUpdate(
       accountId: account,
       source: update.source,
       botId: bot,
+      // Ссылка на бота клиента: событие удаляется каскадом вместе с ботом (TASK-033).
+      // Пока события пишет только вебхук бота клиента (bots/webhook-routes.ts). События
+      // бота сервиса и CRM (позже) пойдут без этой ссылки: у них bot_id не бот клиента.
+      clientBotId: bot,
       updateId: update.updateId,
       payload: update.payload,
     })

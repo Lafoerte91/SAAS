@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { and, asc, count, eq, inArray, sql } from 'drizzle-orm';
 import type { ClientBot } from '@saas/shared';
 import {
+  botDeletions,
   botWebhooks,
   clientBotReadColumns,
   clientBots,
@@ -9,10 +10,12 @@ import {
   type Transaction,
 } from '../../db/index.ts';
 import { checkedId } from '../../ids.ts';
+import { lockChatsAndListVisitsOnlyOfBot } from '../conversations/linked-visits.ts';
 import type { MessengerPlatform } from '../platforms/platform.ts';
+import { deleteVisitsOfDeletedBot } from '../widget/visits.ts';
 
-// Боты клиента (ТЗ 7.6, TASK-024). Таблицы client_bots, site_bots и указатель bot_webhooks
-// принадлежат этому модулю. Все функции получают account_id (из сессии или из указателя
+// Боты клиента (ТЗ 7.6, TASK-024). Таблицы client_bots, site_bots, указатель bot_webhooks
+// и отметка удаления bot_deletions (TASK-033) принадлежат этому модулю. Все функции получают account_id (из сессии или из указателя
 // вебхука) и ограничивают им выборку, поверх этого строки другого аккаунта отсекает RLS.
 
 // Предел ботов на аккаунт. Почему он есть: каждый бот это вебхук и запросы к Telegram,
@@ -176,17 +179,35 @@ export async function setWelcomeText(
   return updated.length > 0;
 }
 
-// Удалить бота. Привязки к сайтам, указатель, чаты и сообщения бота удаляет база каскадом.
+// Удалить бота вместе с данными его посетителей (TASK-033), всё в транзакции tx:
+// либо удалено всё, либо ничего. false: бота нет в этом аккаунте.
+// 1. Строка бота блокируется (FOR UPDATE): пока идёт удаление, к боту не добавится новый чат
+//    или событие (их ссылка на бота ждёт блокировку, а после удаления бота не пройдёт).
+// 2. Модуль чатов блокирует чаты бота и даёт визиты, привязанные только к ним.
+// 3. Отметка удаления: с ней политика базы пускает удаление этих свежих визитов.
+// 4. Визиты удаляет модуль визитов.
+// 5. Удаление строки бота. Каскадом база удаляет привязки к сайтам, указатель вебхука,
+//    чаты, сообщения, привязки визитов, исходные записи событий бота и саму отметку.
 export async function deleteBot(
   tx: Transaction,
   accountId: string,
   botId: string,
 ): Promise<boolean> {
-  const deleted = await tx
-    .delete(clientBots)
-    .where(ownBot(accountId, botId))
-    .returning({ id: clientBots.id });
-  return deleted.length > 0;
+  const account = checkedId(accountId);
+  const bot = checkedId(botId);
+  const [locked] = await tx
+    .select({ id: clientBots.id })
+    .from(clientBots)
+    .where(ownBot(account, bot))
+    .for('update');
+  if (locked === undefined) {
+    return false;
+  }
+  const visitIds = await lockChatsAndListVisitsOnlyOfBot(tx, account, bot);
+  await tx.insert(botDeletions).values({ accountId: account, clientBotId: bot });
+  await deleteVisitsOfDeletedBot(tx, account, visitIds);
+  await tx.delete(clientBots).where(ownBot(account, bot));
+  return true;
 }
 
 // Зашифрованный токен и то, что нужно для отправки и отключения. Только по одному боту.

@@ -268,6 +268,11 @@ describe('страница «Боты»', () => {
     await wrapper.find('[data-test="delete-bot"]').trigger('click');
     await flushPromises();
     expect(requests.some((request) => request.method === 'DELETE')).toBe(false);
+    // TASK-033: вопрос говорит, что стирается сразу: чаты, сообщения, визиты, привязки.
+    expect(confirm).toHaveBeenCalledWith(
+      'Удалить бота @Shop_bot? Сразу и без возврата удалятся его чаты, все сообщения ' +
+        'посетителей, визиты, с которых начинались чаты, и привязки к сайтам.',
+    );
 
     confirm.mockReturnValue(true);
     await wrapper.find('[data-test="delete-bot"]').trigger('click');

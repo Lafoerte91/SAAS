@@ -598,7 +598,7 @@ describe('удаление сайта и бота по-прежнему рабо
     expect(chats).toHaveLength(1);
   });
 
-  it('бот с событиями и чатами: 204, чаты удалены; отвязанный истёкший визит и старые события дочищает очистка', async () => {
+  it('бот с событиями и чатами: 204, чаты, визит чата и события удалены сразу (TASK-033)', async () => {
     const s = await chatSetup(opened, database);
     const visitId = await newVisit(database, s, 'T27BotVisit00001');
     await deliver(s, { text: '/start v_T27BotVisit00001' });
@@ -632,18 +632,7 @@ describe('удаление сайта и бота по-прежнему рабо
       .from(conversations)
       .where(eq(conversations.clientBotId, s.bot.id));
     expect(chats).toEqual([]);
-    // Визит остался (источник уже не нужен чату, но удаляет его только очистка).
-    expect(
-      await database.db.select({ id: visits.id }).from(visits).where(eq(visits.id, visitId)),
-    ).toHaveLength(1);
-
-    // События удалённого бота старше 30 дней и отвязанный истёкший визит дочищаются.
-    await database.db
-      .update(platformUpdates)
-      .set({ receivedAt: sql`now() - interval '31 days'` })
-      .where(eq(platformUpdates.botId, s.bot.id));
-    await runCleanup({ batchSize: 1000, maxRowsPerPass: 1_000_000 });
-
+    // TASK-033: визит чата и события бота удаляются сразу вместе с ботом, без очистки.
     expect(
       await database.db.select({ id: visits.id }).from(visits).where(eq(visits.id, visitId)),
     ).toEqual([]);

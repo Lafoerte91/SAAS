@@ -5,6 +5,7 @@ import { eq, sql, TransactionRollbackError } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   accounts,
+  botDeletions,
   clientBots,
   conversations,
   conversationVisits,
@@ -337,6 +338,11 @@ describe('tester: TASK-014', () => {
       expect(tables.length).toBeGreaterThan(0);
 
       for (const table of tables) {
+        // TASK-033: отметка удаления бота не переживает свою транзакцию (триггер базы),
+        // строк после фиксации у неё не бывает. Её проверка: отдельный тест ниже.
+        if (table === 'bot_deletions') {
+          continue;
+        }
         const asSuperuser = countRows.parse(
           await database.db.execute(sql`select count(*)::int as n from ${sql.identifier(table)}`),
         );
@@ -349,6 +355,28 @@ describe('tester: TASK-014', () => {
         );
         expect(asApp.rows[0]?.n, table).toBe(0);
       }
+    });
+
+    // TASK-033: строку отметки видно под её аккаунтом, без аккаунта — нет (внутри одной
+    // транзакции: после фиксации отметки не остаётся).
+    it('bot_deletions: отметка видна под своим аккаунтом, без аккаунта не видна', async () => {
+      const outcome = await rejectionOf(
+        withAccount(accountA, async (tx) => {
+          await tx
+            .insert(botDeletions)
+            .values({ accountId: accountA, clientBotId: 'c2c2c2c2-c2c2-4c2c-8c2c-c2c2c2c2c2c2' });
+          const count = async () =>
+            countRows.parse(await tx.execute(sql`select count(*)::int as n from bot_deletions`))
+              .rows[0]?.n;
+          const own = await count();
+          await tx.execute(sql`select set_config('app.account_id', '', true)`);
+          const none = await count();
+          expect({ own, none }).toEqual({ own: 1, none: 0 });
+          tx.rollback();
+        }),
+      );
+
+      expect(outcome).toBeInstanceOf(TransactionRollbackError);
     });
 
     it('изменение и удаление без аккаунта не затрагивают ни одной строки', async () => {
