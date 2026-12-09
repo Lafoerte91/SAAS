@@ -510,6 +510,12 @@ export const users = pgTable(
     passwordHash: text('password_hash').notNull(),
     emailVerifiedAt: timestamptz('email_verified_at'),
     createdAt: timestamptz('created_at').notNull().defaultNow(),
+    // Согласие с политикой обработки данных при регистрации (TASK-032): когда и с какой
+    // редакцией. Пишется только при создании пользователя регистрацией на сайте, менять
+    // роли приложения нельзя (UPDATE по этим колонкам не выдан). Пусто: пользователь заведён
+    // до TASK-032 или командой поддержки (create-user, add-member), согласие дано вне сервиса.
+    privacyConsentAt: timestamptz('privacy_consent_at'),
+    privacyPolicyVersion: text('privacy_policy_version'),
   },
   (table) => [
     // Почта уникальна без учёта регистра: Anna@x.ru и anna@x.ru это один человек.

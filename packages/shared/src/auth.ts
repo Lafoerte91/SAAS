@@ -18,7 +18,14 @@ export const passwordSchema = z.string().min(1).max(256);
 // Токен из ссылки письма: 32 байта в base64url.
 export const linkTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/);
 
-export const registerRequestSchema = z.object({ email: emailSchema, password: newPasswordSchema });
+// Согласие с политикой обработки данных (TASK-032): только true. Строка "true" или 1
+// не согласие. Редакцию политики сервер берёт из своих настроек, не из запроса:
+// лишние поля тела z.object отбрасывает.
+export const registerRequestSchema = z.object({
+  email: emailSchema,
+  password: newPasswordSchema,
+  consent: z.literal(true),
+});
 export const loginRequestSchema = z.object({ email: emailSchema, password: passwordSchema });
 export const emailRequestSchema = z.object({ email: emailSchema });
 export const linkTokenRequestSchema = z.object({ token: linkTokenSchema });
@@ -42,3 +49,38 @@ export const meResponseSchema = z.object({
 });
 
 export type MeResponse = z.infer<typeof meResponseSchema>;
+
+// Адрес политики обработки данных (TASK-032): только https и без логина в адресе.
+// Почему схема общая: тот же адрес сервер проверяет в настройках, а кабинет в ответе,
+// прежде чем поставить его в ссылку (javascript: в href выполнил бы код).
+export const privacyPolicyUrlSchema = z
+  .string()
+  .trim()
+  .max(2000)
+  .pipe(z.url({ protocol: /^https$/ }))
+  // Zod вызывает refine и после ошибки формата, поэтому сначала URL.canParse:
+  // иначе new URL бросил бы исключение вместо ответа «не годится».
+  .refine((value) => {
+    if (!URL.canParse(value)) {
+      return false;
+    }
+    const url = new URL(value);
+    return url.username === '' && url.password === '';
+  });
+
+// Обозначение редакции политики, например дата: одна строка до 100 символов.
+export const privacyPolicyVersionSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(100)
+  .refine((value) => !/[\r\n]/.test(value));
+
+// Ответ GET /api/public-settings: публичные настройки для страниц без входа. Без секретов.
+// null: настройка на сервере не задана.
+export const publicSettingsResponseSchema = z.object({
+  privacyPolicyUrl: privacyPolicyUrlSchema.nullable(),
+  privacyPolicyVersion: privacyPolicyVersionSchema.nullable(),
+});
+
+export type PublicSettingsResponse = z.infer<typeof publicSettingsResponseSchema>;

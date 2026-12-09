@@ -1,7 +1,9 @@
 import { z } from 'zod';
 import {
   meResponseSchema,
+  publicSettingsResponseSchema,
   type MeResponse,
+  type PublicSettingsResponse,
   type emailRequestSchema,
   type linkTokenRequestSchema,
   type loginRequestSchema,
@@ -57,6 +59,12 @@ export function requestPasswordReset(body: EmailRequest) {
 
 export function resetPassword(body: ResetPasswordRequest) {
   return postJson('/api/auth/reset-password', body, okSchema);
+}
+
+// Публичные настройки (TASK-032): адрес политики для ссылки у галочки согласия.
+// Схема пропускает адрес только https, иначе весь ответ считается непонятным.
+export function fetchPublicSettings(): Promise<PublicSettingsResponse> {
+  return apiRequest('/api/public-settings', publicSettingsResponseSchema);
 }
 
 export function fetchMe(): Promise<MeResponse> {

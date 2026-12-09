@@ -85,6 +85,13 @@
       "when": 1796721664104,
       "tag": "0011_cleanup_grants",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796816158161,
+      "tag": "0012_privacy_consent",
+      "breakpoints": true
     }
   ]
 }

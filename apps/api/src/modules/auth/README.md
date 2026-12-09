@@ -2,7 +2,7 @@
 
 Регистрация, подтверждение почты, вход, сброс пароля, сессии, письма со ссылками (TASK-019).
 
-- `routes.ts`: маршруты `/api/auth/*`, `GET /api/me`, `POST /api/me/current-account`.
+- `routes.ts`: маршруты `/api/auth/*`, `GET /api/me`, `POST /api/me/current-account`, `GET /api/public-settings` (адрес и редакция политики обработки данных для галочки согласия при регистрации, TASK-032).
 - `with-member.ts`: обёртка `withMember` для будущих маршрутов кабинета (сессия, членство, роль).
 - `current-session.ts`: сессия запроса из cookie.
 - `sessions.ts`: cookie и строки таблицы `sessions`; очистка истёкших (TASK-027).

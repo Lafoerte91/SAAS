@@ -399,7 +399,7 @@ describe('общий предел писем на весь сервер (Л-6)',
       const over = await post(
         app,
         '/api/auth/register',
-        { email, password: PASSWORD },
+        { email, password: PASSWORD, consent: true },
         '10.22.0.1',
       );
       expect(over.statusCode).toBe(429);
@@ -433,7 +433,7 @@ describe('общий предел писем на весь сервер (Л-6)',
       const reopened = await post(
         app,
         '/api/auth/register',
-        { email: newEmail(), password: PASSWORD },
+        { email: newEmail(), password: PASSWORD, consent: true },
         '10.23.0.2',
       );
       expect(reopened.statusCode).toBe(200);

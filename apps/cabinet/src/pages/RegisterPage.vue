@@ -1,20 +1,36 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { onMounted, ref } from 'vue';
 import { RouterLink, useRouter } from 'vue-router';
 import { emailSchema, newPasswordSchema } from '@saas/shared';
-import { register } from '../api/auth.ts';
+import { fetchPublicSettings, register } from '../api/auth.ts';
 import { errorText } from '../api/client.ts';
+import { consentText } from '../consent-text.ts';
 import { rememberEmailToVerify } from '../session.ts';
 
 const router = useRouter();
 
 const email = ref('');
 const password = ref('');
+// Галочка согласия по умолчанию не отмечена (TASK-032).
+const consent = ref(false);
+const policyUrl = ref<string | null>(null);
 const error = ref('');
 const busy = ref(false);
 
+// Адрес политики с сервера. Не задан или не получен: галочка без ссылки, регистрация
+// работает (адрес нужен для чтения политики, согласие от него не зависит).
+onMounted(async () => {
+  try {
+    policyUrl.value = (await fetchPublicSettings()).privacyPolicyUrl;
+  } catch {
+    policyUrl.value = null;
+  }
+});
+
+type RegisterForm = { email: string; password: string; consent: true };
+
 // Проверка до запроса по тем же схемам, что и на сервере: подсказка сразу и своим текстом.
-function checkForm(): { email: string; password: string } | string {
+function checkForm(): RegisterForm | string {
   const parsedEmail = emailSchema.safeParse(email.value);
   if (!parsedEmail.success) {
     return 'Проверьте адрес почты.';
@@ -23,7 +39,10 @@ function checkForm(): { email: string; password: string } | string {
   if (!parsedPassword.success) {
     return password.value.length < 10 ? 'Пароль не короче 10 символов.' : 'Пароль слишком длинный.';
   }
-  return { email: parsedEmail.data, password: parsedPassword.data };
+  if (!consent.value) {
+    return consentText.required;
+  }
+  return { email: parsedEmail.data, password: parsedPassword.data, consent: true };
 }
 
 async function submit() {
@@ -57,6 +76,21 @@ async function submit() {
     <label class="field">
       Пароль (не короче 10 символов)
       <input v-model="password" type="password" autocomplete="new-password" data-test="password" />
+    </label>
+    <!-- Галочка внутри label: подпись связана с ней, щелчок по тексту и пробел её отмечают. -->
+    <label class="consent">
+      <input v-model="consent" type="checkbox" data-test="consent" />
+      <span
+        >{{ consentText.before
+        }}<a
+          v-if="policyUrl !== null"
+          :href="policyUrl"
+          target="_blank"
+          rel="noopener noreferrer"
+          data-test="policy-link"
+          >{{ consentText.link }}</a
+        ><template v-else>{{ consentText.link }}</template></span
+      >
     </label>
     <p v-if="error !== ''" class="error" role="alert" data-test="error">{{ error }}</p>
     <button type="submit" class="button" :disabled="busy">Зарегистрироваться</button>

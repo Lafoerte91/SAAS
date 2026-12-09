@@ -4,10 +4,12 @@ import {
   linkTokenRequestSchema,
   loginRequestSchema,
   meResponseSchema,
+  publicSettingsResponseSchema,
   registerRequestSchema,
   resetPasswordRequestSchema,
   switchAccountRequestSchema,
   type MeResponse,
+  type PublicSettingsResponse,
 } from '@saas/shared';
 import { DatabaseError, withAccount, withoutAccount } from '../../db/index.ts';
 import { defaultMailLimits, type MailLimits } from '../../config.ts';
@@ -60,6 +62,10 @@ export type AuthSettings = LetterSettings & {
   devLetters?: MemoryMailer;
   // Общие пределы отправленных писем на сервер (server-letter-budget.ts). Не задано: по умолчанию.
   mailLimits?: MailLimits;
+  // Политика обработки данных (TASK-032): адрес для ссылки у галочки согласия и редакция,
+  // которая записывается у пользователя при регистрации. Не заданы: null.
+  privacyPolicyUrl?: string;
+  privacyPolicyVersion?: string;
 };
 
 // Тела запросов входа маленькие. Предел 4 КБ: большое тело (например, массив на 1 МБ)
@@ -122,6 +128,7 @@ export function registerAuthRoutes(api: FastifyInstance, settings: AuthSettings)
     requestPasswordReset(ctx, request),
   );
   api.post('/auth/reset-password', routeOptions, (request, reply) => resetPassword(request, reply));
+  api.get('/public-settings', async () => publicSettings(settings));
   api.get('/me', async (request) => readMe(await readCurrentSession(request)));
   api.post('/me/current-account', routeOptions, (request) => switchAccount(request));
   if (settings.devLetters !== undefined) {
@@ -132,13 +139,16 @@ export function registerAuthRoutes(api: FastifyInstance, settings: AuthSettings)
 // Регистрация. Ответ всегда «письмо отправлено», в том числе если почта занята.
 // Шаг 1 (withoutAccount): пользователь и ссылка подтверждения вместе.
 // Шаг 2: аккаунт с владельцем (свой withAccount). Сбой между шагами чинит вход (требование 17).
+// Согласие с политикой (TASK-032) проверяет схема, до любого обращения к базе: ответ без
+// согласия одинаковый для свободной и занятой почты. Редакция политики из настроек сервера.
 async function register(ctx: AuthContext, request: FastifyRequest) {
   const body = registerRequestSchema.parse(request.body);
   allowLetter(ctx, request.ip, body.email);
   // Хеш считается до транзакции: так соединение с базой не занято на время argon2.
   const passwordHash = await hashPassword(body.password);
+  const consent = { policyVersion: ctx.settings.privacyPolicyVersion ?? null };
   const created = await withoutAccount(async (tx) => {
-    const userId = await insertUserIfEmailFree(tx, { email: body.email, passwordHash });
+    const userId = await insertUserIfEmailFree(tx, { email: body.email, passwordHash, consent });
     if (userId === undefined) {
       return undefined;
     }
@@ -288,6 +298,16 @@ async function switchAccount(request: FastifyRequest): Promise<MeResponse> {
     throw error;
   }
   return readMe({ ...session, currentAccountId: accountId });
+}
+
+// Публичные настройки для страниц без входа (TASK-032): адрес и редакция политики.
+// Без сессии и без базы, только значения из настроек сервера, секретов здесь нет.
+// Схема ответа ещё раз проверяет, что адрес https.
+function publicSettings(settings: AuthSettings): PublicSettingsResponse {
+  return publicSettingsResponseSchema.parse({
+    privacyPolicyUrl: settings.privacyPolicyUrl ?? null,
+    privacyPolicyVersion: settings.privacyPolicyVersion ?? null,
+  });
 }
 
 // Ответ /api/me: пользователь, его аккаунты, текущий аккаунт с ролью.

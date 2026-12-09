@@ -123,7 +123,7 @@ function tokenFromLetter(mailer: MemoryMailer, to: string, path: string): string
 }
 
 async function register(app: FastifyInstance, email: string, password = PASSWORD) {
-  const response = await post(app, '/api/auth/register', { email, password });
+  const response = await post(app, '/api/auth/register', { email, password, consent: true });
   expect(response.statusCode).toBe(200);
 }
 
@@ -409,10 +409,12 @@ describe('tester: вход и сброс пароля', () => {
     const ten = await post(test.app, '/api/auth/register', {
       email: newEmail(),
       password: '1234567890',
+      consent: true,
     });
     const max = await post(test.app, '/api/auth/register', {
       email: newEmail(),
       password: 'a'.repeat(256),
+      consent: true,
     });
 
     expect(ten.statusCode).toBe(200);
@@ -791,7 +793,11 @@ describe('tester: ограничение частоты', () => {
       await post(
         test.app,
         '/api/auth/register',
-        { email: attempt % 2 === 0 ? email : email.toUpperCase(), password: PASSWORD },
+        {
+          email: attempt % 2 === 0 ? email : email.toUpperCase(),
+          password: PASSWORD,
+          consent: true,
+        },
         { ip: `10.3.0.${attempt + 1}` },
       );
     }
@@ -800,7 +806,7 @@ describe('tester: ограничение частоты', () => {
     const sixth = await post(
       test.app,
       '/api/auth/register',
-      { email, password: PASSWORD },
+      { email, password: PASSWORD, consent: true },
       { ip: '10.3.0.99' },
     );
 
@@ -953,7 +959,7 @@ describe('tester: ограничение частоты, круг 2', () => {
     await register(test.app, email);
     const sentBefore = test.mailer.sent.length;
     const requests = [
-      { url: '/api/auth/register', payload: { email, password: PASSWORD } },
+      { url: '/api/auth/register', payload: { email, password: PASSWORD, consent: true } },
       { url: '/api/auth/resend-verification', payload: { email: email.toUpperCase() } },
       { url: '/api/auth/request-password-reset', payload: { email: ` ${email} ` } },
     ];
@@ -984,7 +990,8 @@ describe('tester: ограничение частоты, круг 2', () => {
       Array.from({ length: 36 }, (_, index) => {
         const url = urls[index % 3] ?? '';
         const email = newEmail();
-        const payload = url === '/api/auth/register' ? { email, password: PASSWORD } : { email };
+        const payload =
+          url === '/api/auth/register' ? { email, password: PASSWORD, consent: true } : { email };
         return post(test.app, url, payload, { ip: '10.21.0.1' });
       }),
     );
@@ -1172,7 +1179,11 @@ describe('tester: журнал', () => {
     const email = newEmail();
     await installFailingTrigger();
     try {
-      const response = await post(test.app, '/api/auth/register', { email, password: PASSWORD });
+      const response = await post(test.app, '/api/auth/register', {
+        email,
+        password: PASSWORD,
+        consent: true,
+      });
       expect(response.statusCode).toBe(500);
       expect(response.json()).toEqual({ error: 'internal_error' });
     } finally {
@@ -1212,7 +1223,11 @@ describe('tester: письма и откат транзакции', () => {
     await installFailingTrigger();
     let response: LightMyRequestResponse;
     try {
-      response = await post(test.app, '/api/auth/register', { email, password: PASSWORD });
+      response = await post(test.app, '/api/auth/register', {
+        email,
+        password: PASSWORD,
+        consent: true,
+      });
     } finally {
       await removeFailingTrigger();
     }
@@ -1272,6 +1287,7 @@ describe('tester: письма и откат транзакции', () => {
     await post(test.app, '/api/auth/register', {
       email: `  ${email.toUpperCase()}  `,
       password: PASSWORD,
+      consent: true,
     });
 
     expect(test.mailer.sent).toHaveLength(1);
@@ -1281,8 +1297,16 @@ describe('tester: письма и откат транзакции', () => {
   it('ответ регистрации одинаков для новой и занятой почты (код, тело, без cookie)', async () => {
     const test = newApp();
     const email = newEmail();
-    const fresh = await post(test.app, '/api/auth/register', { email, password: PASSWORD });
-    const taken = await post(test.app, '/api/auth/register', { email, password: PASSWORD });
+    const fresh = await post(test.app, '/api/auth/register', {
+      email,
+      password: PASSWORD,
+      consent: true,
+    });
+    const taken = await post(test.app, '/api/auth/register', {
+      email,
+      password: PASSWORD,
+      consent: true,
+    });
 
     expect(fresh.statusCode).toBe(taken.statusCode);
     expect(fresh.body).toBe(taken.body);

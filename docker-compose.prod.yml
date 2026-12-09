@@ -107,6 +107,9 @@ services:
       SMTP_EXTRA_HEADER: ${SMTP_EXTRA_HEADER:-}
       MAIL_DAILY_LIMIT: ${MAIL_DAILY_LIMIT:-}
       MAIL_HOURLY_LIMIT: ${MAIL_HOURLY_LIMIT:-}
+      # Политика обработки данных (TASK-032). Не заданы: галочка без ссылки, предупреждение в журнале.
+      PRIVACY_POLICY_URL: ${PRIVACY_POLICY_URL:-}
+      PRIVACY_POLICY_VERSION: ${PRIVACY_POLICY_VERSION:-}
       BOT_TOKEN_ENCRYPTION_KEY: ${BOT_TOKEN_ENCRYPTION_KEY:?задайте BOT_TOKEN_ENCRYPTION_KEY в .env}
       # Сервер верит заголовку X-Forwarded-For только от прокси: его адрес закреплён ниже.
       TRUST_PROXY: 172.31.240.10

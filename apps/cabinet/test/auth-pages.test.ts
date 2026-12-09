@@ -43,6 +43,11 @@ async function fill(wrapper: VueWrapper, fields: Record<string, string>) {
   await flushPromises();
 }
 
+// Отметить галочку согласия на странице регистрации (TASK-032).
+async function checkConsent(wrapper: VueWrapper) {
+  await wrapper.find('[data-test="consent"]').setValue(true);
+}
+
 // Сервер, на котором после указанного запроса появляется сессия.
 function serverWithSessionAfter(route: string, reply: () => FakeReply = () => ok) {
   let loggedIn = false;
@@ -61,13 +66,14 @@ describe('регистрация', () => {
   it('отправляет почту и пароль, ведёт на «Подтвердите почту» с этой почтой', async () => {
     const requests = fakeServer({ 'POST /api/auth/register': () => emailSent });
     const { wrapper, router } = await openApp('/register');
+    await checkConsent(wrapper);
 
     await fill(wrapper, { email: ' User@Example.test ', password: PASSWORD });
 
     expect(requests.at(-1)).toMatchObject({
       method: 'POST',
       path: '/api/auth/register',
-      body: { email: 'user@example.test', password: PASSWORD },
+      body: { email: 'user@example.test', password: PASSWORD, consent: true },
     });
     expect(router.currentRoute.value.path).toBe('/check-email');
     expect(wrapper.find('h1').text()).toBe('Подтвердите почту');
@@ -97,6 +103,7 @@ describe('регистрация', () => {
   it('429: понятный текст, остаётся на странице', async () => {
     fakeServer({ 'POST /api/auth/register': () => tooMany });
     const { wrapper, router } = await openApp('/register');
+    await checkConsent(wrapper);
 
     await fill(wrapper, { email: 'user@example.test', password: PASSWORD });
 
@@ -112,6 +119,7 @@ describe('«Подтвердите почту»: прислать письмо �
       'POST /api/auth/resend-verification': () => emailSent,
     });
     const { wrapper } = await openApp('/register');
+    await checkConsent(wrapper);
     await fill(wrapper, { email: 'user@example.test', password: PASSWORD });
 
     await wrapper.find('form').trigger('submit');
@@ -379,6 +387,7 @@ describe('сессия только в cookie', () => {
     const setItem = vi.spyOn(Storage.prototype, 'setItem');
     fakeServer({ 'POST /api/auth/register': () => emailSent });
     const first = await openApp('/register');
+    await checkConsent(first.wrapper);
     await fill(first.wrapper, { email: 'user@example.test', password: PASSWORD });
     closeApps();
 

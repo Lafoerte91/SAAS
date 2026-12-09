@@ -738,8 +738,16 @@ describe('tester-task-030: ответы при падающей и зависш�
       const { app } = appWith(mailer);
       const email = newEmail();
 
-      const fresh = await post(app, '/api/auth/register', { email, password: USER_PASSWORD });
-      const taken = await post(app, '/api/auth/register', { email, password: USER_PASSWORD });
+      const fresh = await post(app, '/api/auth/register', {
+        email,
+        password: USER_PASSWORD,
+        consent: true,
+      });
+      const taken = await post(app, '/api/auth/register', {
+        email,
+        password: USER_PASSWORD,
+        consent: true,
+      });
       const known = await post(app, '/api/auth/request-password-reset', { email });
       const unknown = await post(app, '/api/auth/request-password-reset', { email: newEmail() });
       const resend = await post(app, '/api/auth/resend-verification', { email });
@@ -764,7 +772,7 @@ describe('tester-task-030: ответы при падающей и зависш�
     const { app, logs } = appWith(failing);
     const email = newEmail();
 
-    await post(app, '/api/auth/register', { email, password: USER_PASSWORD });
+    await post(app, '/api/auth/register', { email, password: USER_PASSWORD, consent: true });
     await post(app, '/api/auth/request-password-reset', { email });
 
     await vi.waitFor(() => expect(logs.text().match(/письмо не отправлено/g)).toHaveLength(2));
@@ -781,7 +789,11 @@ describe('tester-task-030: ответы при падающей и зависш�
     const { app } = appWith(throwingSync);
     const email = newEmail();
 
-    const response = await post(app, '/api/auth/register', { email, password: USER_PASSWORD });
+    const response = await post(app, '/api/auth/register', {
+      email,
+      password: USER_PASSWORD,
+      consent: true,
+    });
 
     // Mailer по контракту возвращает промис; синхронный throw — нарушение контракта.
     // Требуем только, чтобы ответ пришёл и не раскрыл текста ошибки.
@@ -797,7 +809,11 @@ describe('tester-task-030: ответы при падающей и зависш�
     const { app, logs } = appWith(new SmtpMailer(mail, { transport: trustingTransport(mail) }));
     const email = newEmail();
 
-    const response = await post(app, '/api/auth/register', { email, password: USER_PASSWORD });
+    const response = await post(app, '/api/auth/register', {
+      email,
+      password: USER_PASSWORD,
+      consent: true,
+    });
 
     expect(response.json()).toEqual(EMAIL_SENT);
     await vi.waitFor(() => expect(logs.text()).toContain('письмо не отправлено'), {
@@ -819,7 +835,11 @@ describe('tester-task-030: ответы при падающей и зависш�
     const email = newEmail();
 
     const response = await post(app, '/api/auth/request-password-reset', { email: newEmail() });
-    const registered = await post(app, '/api/auth/register', { email, password: USER_PASSWORD });
+    const registered = await post(app, '/api/auth/register', {
+      email,
+      password: USER_PASSWORD,
+      consent: true,
+    });
 
     expect(response.json()).toEqual(EMAIL_SENT);
     expect(registered.json()).toEqual(EMAIL_SENT);

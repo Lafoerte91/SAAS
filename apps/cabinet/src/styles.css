@@ -74,6 +74,20 @@ a {
   color: #b91c1c;
 }
 
+/* Галочка согласия (TASK-032): галочка слева, текст рядом и переносится под себя. */
+.consent {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+}
+
+.consent input {
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0;
+  flex: none;
+}
+
 .info {
   margin: 0;
   color: #15803d;

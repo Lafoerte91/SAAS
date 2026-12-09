@@ -222,9 +222,9 @@ describe('tester-task-030: общий предел в маршрутах', () =>
     const { app, logs } = limitedApp(mailer, { hourly: 4, daily: 100 });
     const email = newEmail();
 
-    await post(app, '/api/auth/register', { email, password: PASSWORD }); // подтверждение
+    await post(app, '/api/auth/register', { email, password: PASSWORD, consent: true }); // подтверждение
     await post(app, '/api/auth/resend-verification', { email }); // повтор
-    await post(app, '/api/auth/register', { email, password: PASSWORD }); // попытка регистрации
+    await post(app, '/api/auth/register', { email, password: PASSWORD, consent: true }); // попытка регистрации
     await post(app, '/api/auth/request-password-reset', { email }); // сброс
     const subjects = mailer.sent.map((letter) => letter.subject);
 
@@ -235,10 +235,10 @@ describe('tester-task-030: общий предел в маршрутах', () =>
 
     // Пятое письмо любого вида уже не уходит.
     const other = newEmail();
-    await post(app, '/api/auth/register', { email: other, password: PASSWORD });
+    await post(app, '/api/auth/register', { email: other, password: PASSWORD, consent: true });
     await post(app, '/api/auth/request-password-reset', { email });
     await post(app, '/api/auth/resend-verification', { email });
-    await post(app, '/api/auth/register', { email, password: PASSWORD });
+    await post(app, '/api/auth/register', { email, password: PASSWORD, consent: true });
 
     expect(mailer.sent).toHaveLength(4);
     expect(warnings(logs)).toHaveLength(1);
@@ -251,10 +251,12 @@ describe('tester-task-030: общий предел в маршрутах', () =>
     const normal = await post(app, '/api/auth/register', {
       email: newEmail(),
       password: PASSWORD,
+      consent: true,
     });
     const limited = await post(app, '/api/auth/register', {
       email: newEmail(),
       password: PASSWORD,
+      consent: true,
     });
     const resetLimited = await post(app, '/api/auth/request-password-reset', {
       email: newEmail(),
@@ -272,7 +274,7 @@ describe('tester-task-030: общий предел в маршрутах', () =>
     const emails = [newEmail(), newEmail(), newEmail()];
 
     for (const email of emails) {
-      await post(app, '/api/auth/register', { email, password: PASSWORD });
+      await post(app, '/api/auth/register', { email, password: PASSWORD, consent: true });
     }
 
     const [line] = warnings(logs);
@@ -294,13 +296,21 @@ describe('tester-task-030: общий предел в маршрутах', () =>
     const { app, logs } = limitedApp(mailer, { hourly: 1, daily: 100 });
 
     for (let index = 0; index < 3; index += 1) {
-      await post(app, '/api/auth/register', { email: newEmail(), password: PASSWORD });
+      await post(app, '/api/auth/register', {
+        email: newEmail(),
+        password: PASSWORD,
+        consent: true,
+      });
     }
     expect(warnings(logs)).toHaveLength(1);
 
     shift = HOUR + 1_000;
     for (let index = 0; index < 3; index += 1) {
-      await post(app, '/api/auth/register', { email: newEmail(), password: PASSWORD });
+      await post(app, '/api/auth/register', {
+        email: newEmail(),
+        password: PASSWORD,
+        consent: true,
+      });
     }
 
     expect(mailer.sent).toHaveLength(2);
@@ -320,7 +330,11 @@ describe('tester-task-030: общий предел в маршрутах', () =>
     const responses = [];
     for (let index = 0; index < 4; index += 1) {
       responses.push(
-        await post(app, '/api/auth/register', { email: newEmail(), password: PASSWORD }),
+        await post(app, '/api/auth/register', {
+          email: newEmail(),
+          password: PASSWORD,
+          consent: true,
+        }),
       );
     }
 
@@ -349,6 +363,7 @@ describe('tester-task-030: общий предел в маршрутах', () =>
       const response = await post(app, '/api/auth/register', {
         email: newEmail(),
         password: PASSWORD,
+        consent: true,
       });
       expect(response.json()).toEqual(EMAIL_SENT);
     }
@@ -362,8 +377,16 @@ describe('tester-task-030: общий предел в маршрутах', () =>
     const first = limitedApp(firstMailer, { hourly: 1, daily: 100 });
     const second = limitedApp(secondMailer, { hourly: 1, daily: 100 });
 
-    await post(first.app, '/api/auth/register', { email: newEmail(), password: PASSWORD });
-    await post(second.app, '/api/auth/register', { email: newEmail(), password: PASSWORD });
+    await post(first.app, '/api/auth/register', {
+      email: newEmail(),
+      password: PASSWORD,
+      consent: true,
+    });
+    await post(second.app, '/api/auth/register', {
+      email: newEmail(),
+      password: PASSWORD,
+      consent: true,
+    });
 
     expect(firstMailer.sent).toHaveLength(1);
     expect(secondMailer.sent).toHaveLength(1);

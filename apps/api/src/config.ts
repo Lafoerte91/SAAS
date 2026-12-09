@@ -1,5 +1,6 @@
 import { BlockList } from 'node:net';
 import { z } from 'zod';
+import { privacyPolicyUrlSchema, privacyPolicyVersionSchema } from '@saas/shared';
 import { Secret } from './secret.ts';
 
 // Уровни журнала pino, от самого тихого к самому подробному. silent выключает журнал.
@@ -244,6 +245,20 @@ const extraHeaderSchema = z
     }),
   );
 
+// Настройка, проверенная общей схемой (packages/shared), с одним своим текстом ошибки.
+// Почему не сама схема: её тексты разные для разных ошибок, а здесь нужен один понятный
+// текст для человека, который заполняет .env. Значение в текст не подставляется.
+function settingFrom(schema: z.ZodType<string, string>, error: string) {
+  return z.string().transform((value, ctx) => {
+    const parsed = schema.safeParse(value);
+    if (!parsed.success) {
+      ctx.addIssue({ code: 'custom', message: error });
+      return z.NEVER;
+    }
+    return parsed.data;
+  });
+}
+
 // Общие пределы писем по умолчанию: с запасом к ожидаемым «десяткам–сотням писем в месяц»
 // (docs/research/email-service.md) и далеко от тарифа 6 000 в месяц.
 export const defaultMailLimits = { hourly: 60, daily: 300 } as const;
@@ -281,6 +296,16 @@ const envSchema = z.object({
   SMTP_PASSWORD: smtpPasswordSchema.optional(),
   SMTP_FROM: smtpFromSchema.optional(),
   SMTP_EXTRA_HEADER: extraHeaderSchema.optional(),
+  // Политика обработки данных (TASK-032): адрес для ссылки у галочки согласия (только https)
+  // и обозначение редакции, которое записывается у пользователя при регистрации.
+  PRIVACY_POLICY_URL: settingFrom(
+    privacyPolicyUrlSchema,
+    'ожидается адрес https://..., без логина и пароля',
+  ).optional(),
+  PRIVACY_POLICY_VERSION: settingFrom(
+    privacyPolicyVersionSchema,
+    'ожидается одна строка до 100 символов, например дата редакции',
+  ).optional(),
 });
 
 // Настройки кабинета для входа (TASK-019).
@@ -292,6 +317,9 @@ export type CabinetSettings = {
   serviceName: string;
   // Сколько писем сервер отправляет всего за час и за сутки, сверх этого письма не уходят.
   mailLimits: MailLimits;
+  // Политика обработки данных (TASK-032). Нет поля: настройка не задана.
+  privacyPolicyUrl?: string;
+  privacyPolicyVersion?: string;
 };
 
 export type MailLimits = { hourly: number; daily: number };
@@ -405,9 +433,45 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
       origins: result.data.CABINET_ORIGINS ?? [cabinetUrl],
       serviceName: result.data.SERVICE_NAME,
       mailLimits: { hourly: result.data.MAIL_HOURLY_LIMIT, daily: result.data.MAIL_DAILY_LIMIT },
+      ...privacyPolicySettings(result.data),
     };
   }
   return config;
+}
+
+// Поля политики только заданные: так незаданная настройка не превращается в undefined-поле.
+function privacyPolicySettings(
+  data: ParsedEnv,
+): Pick<CabinetSettings, 'privacyPolicyUrl' | 'privacyPolicyVersion'> {
+  return {
+    ...(data.PRIVACY_POLICY_URL !== undefined ? { privacyPolicyUrl: data.PRIVACY_POLICY_URL } : {}),
+    ...(data.PRIVACY_POLICY_VERSION !== undefined
+      ? { privacyPolicyVersion: data.PRIVACY_POLICY_VERSION }
+      : {}),
+  };
+}
+
+// Предупреждение при запуске боевого сервера без настроек политики (TASK-032).
+// Почему не ошибка: тексты политики ещё у юриста (docs/legal/README.md), а сервер нужен
+// до публикации. Без адреса галочка согласия показывается без ссылки, без редакции
+// у пользователя записывается только время согласия. В разработке не предупреждаем.
+export function privacyPolicyWarning(
+  config: Pick<Config, 'production' | 'cabinet'>,
+): string | undefined {
+  if (!config.production) {
+    return undefined;
+  }
+  const missing = [
+    config.cabinet?.privacyPolicyUrl === undefined ? 'PRIVACY_POLICY_URL' : undefined,
+    config.cabinet?.privacyPolicyVersion === undefined ? 'PRIVACY_POLICY_VERSION' : undefined,
+  ].filter((name) => name !== undefined);
+  if (missing.length === 0) {
+    return undefined;
+  }
+  return (
+    `политика обработки данных не задана: не задано ${missing.join(', ')}; ` +
+    'галочка согласия при регистрации без ссылки на политику или без записи редакции'
+  );
 }
 
 // Без этих переменных боевой сервер не запускается (TASK-026). Почему не «работать урезанным»,

@@ -12,10 +12,14 @@ export {
   meResponseSchema,
   newPasswordSchema,
   passwordSchema,
+  privacyPolicyUrlSchema,
+  privacyPolicyVersionSchema,
+  publicSettingsResponseSchema,
   registerRequestSchema,
   resetPasswordRequestSchema,
   switchAccountRequestSchema,
   type MeResponse,
+  type PublicSettingsResponse,
 } from './auth.ts';
 export { devLettersResponseSchema, type DevLettersResponse } from './dev-letters.ts';
 export {

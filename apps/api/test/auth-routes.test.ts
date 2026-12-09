@@ -144,7 +144,7 @@ function tokenFromLetter(mailer: MemoryMailer, to: string, path: string): string
 }
 
 async function register(app: FastifyInstance, email: string, password = PASSWORD) {
-  const response = await post(app, '/api/auth/register', { email, password });
+  const response = await post(app, '/api/auth/register', { email, password, consent: true });
   expect(response.statusCode).toBe(200);
 }
 
@@ -182,6 +182,7 @@ describe('POST /api/auth/register', () => {
     const response = await post(test.app, '/api/auth/register', {
       email: `  ${email.toUpperCase()} `,
       password: PASSWORD,
+      consent: true,
     });
 
     expect(response.statusCode).toBe(200);
@@ -217,6 +218,7 @@ describe('POST /api/auth/register', () => {
     const response = await post(test.app, '/api/auth/register', {
       email: email.toUpperCase(),
       password: 'другой-пароль-123',
+      consent: true,
     });
 
     expect(response.statusCode).toBe(200);
@@ -260,7 +262,11 @@ describe('POST /api/auth/register', () => {
     opened.push(app);
     const email = newEmail();
 
-    const response = await post(app, '/api/auth/register', { email, password: PASSWORD });
+    const response = await post(app, '/api/auth/register', {
+      email,
+      password: PASSWORD,
+      consent: true,
+    });
 
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual(EMAIL_SENT);
@@ -752,7 +758,7 @@ describe('ограничение частоты писем и регистрац
     const register21 = await post(
       test.app,
       '/api/auth/register',
-      { email: newEmail(), password: PASSWORD },
+      { email: newEmail(), password: PASSWORD, consent: true },
       { ip: '10.0.0.9' },
     );
 
@@ -1159,7 +1165,7 @@ describe('защита запросов', () => {
     const response = await post(
       test.app,
       '/api/auth/register',
-      { email: newEmail(), password: PASSWORD },
+      { email: newEmail(), password: PASSWORD, consent: true },
       { origin },
     );
 
@@ -1283,8 +1289,16 @@ describe('отправка письма не задерживает ответ (
     const { app, calls } = hangingApp();
     const email = newEmail();
 
-    const first = await post(app, '/api/auth/register', { email, password: PASSWORD });
-    const second = await post(app, '/api/auth/register', { email, password: PASSWORD });
+    const first = await post(app, '/api/auth/register', {
+      email,
+      password: PASSWORD,
+      consent: true,
+    });
+    const second = await post(app, '/api/auth/register', {
+      email,
+      password: PASSWORD,
+      consent: true,
+    });
 
     expect(first.json()).toEqual(EMAIL_SENT);
     expect(second.json()).toEqual(EMAIL_SENT);
@@ -1294,7 +1308,7 @@ describe('отправка письма не задерживает ответ (
   it('сброс пароля есть и нет пользователя, повтор письма: ответ приходит, не дожидаясь отправки', async () => {
     const { app, calls } = hangingApp();
     const email = newEmail();
-    await post(app, '/api/auth/register', { email, password: PASSWORD });
+    await post(app, '/api/auth/register', { email, password: PASSWORD, consent: true });
 
     const known = await post(app, '/api/auth/request-password-reset', { email });
     const unknown = await post(app, '/api/auth/request-password-reset', { email: newEmail() });
@@ -1325,7 +1339,11 @@ describe('отправка письма не задерживает ответ (
     opened.push(app);
     const email = newEmail();
 
-    const response = await post(app, '/api/auth/register', { email, password: PASSWORD });
+    const response = await post(app, '/api/auth/register', {
+      email,
+      password: PASSWORD,
+      consent: true,
+    });
 
     expect(response.json()).toEqual(EMAIL_SENT);
     await vi.waitFor(() => expect(logs.text()).toContain('письмо не отправлено'));
@@ -1366,7 +1384,7 @@ describe('общий предел отправленных писем в час 
     const response = await post(
       app,
       '/api/auth/register',
-      { email, password: PASSWORD },
+      { email, password: PASSWORD, consent: true },
       {
         ip: `10.30.${index}.1`,
       },

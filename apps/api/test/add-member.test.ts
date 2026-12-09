@@ -218,7 +218,7 @@ describe('npm run add-member: существующий пользователь'
       method: 'POST',
       url: '/api/auth/register',
       headers: { origin: ORIGIN },
-      payload: { email, password: OWNER_PASSWORD },
+      payload: { email, password: OWNER_PASSWORD, consent: true },
     });
     expect(registered.statusCode).toBe(200);
     const before = await findUser(email);

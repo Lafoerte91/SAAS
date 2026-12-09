@@ -646,6 +646,8 @@ describe('схема продукта, роли и права', () => {
       return updatable;
     }
 
+    // TASK-032: время согласия и редакция политики пишутся только при создании пользователя
+    // (INSERT), менять их роли приложения нельзя.
     it('saas_app: UPDATE на users только по колонкам email, password_hash, email_verified_at', async () => {
       expect(await updatableColumns('users')).toEqual([
         'email',
@@ -748,7 +750,38 @@ describe('схема продукта, роли и права', () => {
         'email_verified_at',
         'id',
         'password_hash',
+        // TASK-032: согласие с политикой при регистрации.
+        'privacy_consent_at',
+        'privacy_policy_version',
       ]);
+    });
+
+    // TASK-032: у уже существующих пользователей поля согласия пустые, значения по умолчанию нет.
+    it('поля согласия в users необязательные и без значения по умолчанию', async () => {
+      const columnRows = await rows<{
+        name: string;
+        nullable: string;
+        fallback: string | null;
+      }>(sql`
+        select column_name as name, is_nullable as nullable, column_default as fallback
+        from information_schema.columns
+        where table_schema = 'public' and table_name = 'users'
+          and column_name in ('privacy_consent_at', 'privacy_policy_version')
+        order by column_name`);
+
+      expect(columnRows).toEqual([
+        { name: 'privacy_consent_at', nullable: 'YES', fallback: null },
+        { name: 'privacy_policy_version', nullable: 'YES', fallback: null },
+      ]);
+    });
+
+    it('saas_app: INSERT в поля согласия users есть', async () => {
+      for (const column of ['privacy_consent_at', 'privacy_policy_version']) {
+        const [row] = await rows<{ has: boolean }>(
+          sql`select has_column_privilege('saas_app', 'public.users', ${column}, 'INSERT') as has`,
+        );
+        expect(row?.has, column).toBe(true);
+      }
     });
 
     it('функции в схеме public saas_app не исполняет по праву PUBLIC (права по умолчанию)', async () => {

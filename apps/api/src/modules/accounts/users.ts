@@ -25,13 +25,21 @@ function toUserInfo(row: { id: string; email: string; emailVerifiedAt: Date | nu
 // Почему без исключения (требование 19, Н-5): ошибка 23505 внутри работы прерывает
 // транзакцию, а сырую ошибку базы с почтой в тексте легко унести в журнал.
 // ON CONFLICT DO NOTHING срабатывает на уникальном индексе lower(email).
+// consent (TASK-032): только регистрация на сайте, где человек отметил галочку. Время согласия
+// ставит база (now(), время транзакции), редакцию политики передаёт сервер из своих настроек.
+// Команды поддержки (create-user, add-member) consent не передают: поля остаются пустыми.
 export async function insertUserIfEmailFree(
   tx: Transaction,
-  input: { email: string; passwordHash: string },
+  input: { email: string; passwordHash: string; consent?: { policyVersion: string | null } },
 ): Promise<string | undefined> {
+  const { consent, ...user } = input;
+  const consentColumns =
+    consent === undefined
+      ? {}
+      : { privacyConsentAt: sql`now()`, privacyPolicyVersion: consent.policyVersion };
   const [row] = await tx
     .insert(users)
-    .values(input)
+    .values({ ...user, ...consentColumns })
     .onConflictDoNothing()
     .returning({ id: users.id });
   return row?.id;

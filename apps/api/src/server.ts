@@ -10,7 +10,7 @@ import type { BotsRuntime } from './modules/bots/runtime.ts';
 import { startUpdateWorker } from './modules/conversations/process-update.ts';
 import { startReplyWorker } from './modules/conversations/send-reply.ts';
 import { createTelegramPlatform } from './modules/platforms/telegram/client.ts';
-import { ConfigError, loadConfig, type Config } from './config.ts';
+import { ConfigError, loadConfig, privacyPolicyWarning, type Config } from './config.ts';
 import { closeInOrder, closeOnSignals } from './shutdown.ts';
 import { startupFailureLine } from './startup-error.ts';
 import { TokenCipher } from './token-cipher.ts';
@@ -56,6 +56,7 @@ async function cabinetFilesIfProduction(config: Config): Promise<CabinetFiles | 
 // Маршруты кабинета (/api) подключаются, только если задан CABINET_URL.
 // Письма: по SMTP, если заданы настройки SMTP_*, иначе в заглушку в памяти (TASK-030).
 // DEV_LETTERS=true (не на боевом сервере, без SMTP): письма заглушки видны по GET /api/dev/letters.
+// Адрес и редакция политики (TASK-032) идут к маршрутам вместе с config.cabinet.
 function cabinetOptions(config: Config, bots: BotsRuntime | undefined): { cabinet?: ApiSettings } {
   if (config.cabinet === undefined) {
     return {};
@@ -63,6 +64,10 @@ function cabinetOptions(config: Config, bots: BotsRuntime | undefined): { cabine
   const { mailer, devLetters, warning } = chooseMailer(config);
   if (warning !== undefined) {
     console.warn(warning);
+  }
+  const policyWarning = privacyPolicyWarning(config);
+  if (policyWarning !== undefined) {
+    console.warn(policyWarning);
   }
   const devLettersOption = devLetters !== undefined ? { devLetters } : {};
   return { cabinet: { ...config.cabinet, mailer, ...devLettersOption, ...(bots ? { bots } : {}) } };
