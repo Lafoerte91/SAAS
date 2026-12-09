@@ -53,24 +53,32 @@ export async function runCreateUser(io: CreateUserIo): Promise<number> {
     return 1;
   }
 
-  const fromEnv = io.env['CREATE_USER_PASSWORD'];
-  const rawPassword = fromEnv !== undefined && fromEnv !== '' ? fromEnv : await askPassword(io);
-  const password = newPasswordSchema.safeParse(rawPassword);
-  if (!password.success) {
-    io.print('Пароль не подходит: нужно от 10 до 256 символов.');
+  const passwordHash = await readNewPasswordHash(io);
+  if (passwordHash === undefined) {
     return 1;
   }
 
-  const result = await createVerifiedUser({
-    email: email.data,
-    passwordHash: await hashPassword(password.data),
-  });
+  const result = await createVerifiedUser({ email: email.data, passwordHash });
   if (!result.created) {
     io.print(`Пользователь с почтой ${email.data} уже есть. Новый не создан.`);
     return 1;
   }
   io.print(`Пользователь создан: ${email.data}. Почта подтверждена, можно входить в кабинет.`);
   return 0;
+}
+
+// Пароль нового пользователя: из CREATE_USER_PASSWORD или со стандартного ввода, проверка
+// той же схемой, что при регистрации. Возвращает хеш; пароль не подходит — undefined
+// (сообщение уже напечатано). Общая для create-user и add-member (TASK-029).
+export async function readNewPasswordHash(io: CreateUserIo): Promise<string | undefined> {
+  const fromEnv = io.env['CREATE_USER_PASSWORD'];
+  const rawPassword = fromEnv !== undefined && fromEnv !== '' ? fromEnv : await askPassword(io);
+  const password = newPasswordSchema.safeParse(rawPassword);
+  if (!password.success) {
+    io.print('Пароль не подходит: нужно от 10 до 256 символов.');
+    return undefined;
+  }
+  return hashPassword(password.data);
 }
 
 async function askPassword(io: CreateUserIo): Promise<string> {

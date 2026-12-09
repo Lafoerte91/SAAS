@@ -269,8 +269,14 @@ export default defineConfig([
     // из блока выше.
     files: apiSourceFiles,
     // Точки входа процессов подключают базу сами: сервер (server.ts) и команда создания
-    // пользователя (create-user.ts, TASK-026). Команда migrate лежит в db/.
-    ignores: ['apps/api/src/db/**', 'apps/api/src/server.ts', 'apps/api/src/create-user.ts'],
+    // пользователя (create-user.ts, TASK-026) и добавления сотрудника (add-member.ts, TASK-029).
+    // Команда migrate лежит в db/.
+    ignores: [
+      'apps/api/src/db/**',
+      'apps/api/src/server.ts',
+      'apps/api/src/create-user.ts',
+      'apps/api/src/add-member.ts',
+    ],
     rules: {
       'no-restricted-imports': [
         'error',

@@ -1,29 +1,11 @@
-import { createInterface } from 'node:readline';
 import { ConfigError, loadDatabaseSettings } from './config.ts';
 import { runCreateUser } from './create-user-command.ts';
 import { connectServerDatabase } from './db/connection.ts';
+import { readFirstLine } from './stdin-line.ts';
 
 // Точка входа команды «создать пользователя» (TASK-026):
 //   npm run create-user --workspace @saas/api -- --email owner@example.ru
 // Входит в базу ролью приложения saas_app (DATABASE_URL), как и сервер: без обхода RLS.
-
-// Первая строка стандартного ввода. Работает и с клавиатурой, и с перенаправлением
-// (echo пароль | ...). Конец ввода без строки: пустой пароль, его отклонит проверка.
-function readFirstLine(): Promise<string> {
-  return new Promise((resolve) => {
-    const lines = createInterface({ input: process.stdin });
-    let answered = false;
-    const answer = (line: string) => {
-      if (!answered) {
-        answered = true;
-        lines.close();
-        resolve(line);
-      }
-    };
-    lines.once('line', answer);
-    lines.once('close', () => answer(''));
-  });
-}
 
 async function main(): Promise<number> {
   let settings;
