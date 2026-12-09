@@ -127,6 +127,11 @@ MCP (подключаемые инструменты), файл `.mcp.json`:
 | `npm run build --workspace apps/cabinet` | проверка типов и сборка кабинета в `apps/cabinet/dist/` |
 | `docker compose up -d` | база PostgreSQL для разработки, настройки из `.env` (образец `.env.example`) |
 | `docker compose down` | остановить базу, данные остаются в томе `db-data` |
+| `npm run start --workspace @saas/api` | сервер без перезапуска при изменениях, так он работает на боевом сервере; настройки из переменных окружения |
+| `npm run migrate --workspace @saas/api` | применяет миграции (изменения схемы базы) от имени владельца базы, адрес в `MIGRATION_DATABASE_URL` |
+| `npm run create-user --workspace @saas/api -- --email адрес@почты` | заводит пользователя кабинета с подтверждённой почтой, пока сервис писем не подключён |
+
+Выкладка на сервер: `docs/deploy.md`.
 
 Проверка сервера: `npm run dev`, затем открыть `http://127.0.0.1:3000/health`, ответ `{"status":"ok"}`.
 
