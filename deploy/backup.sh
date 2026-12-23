@@ -1,5 +1,5 @@
 #!/bin/sh
-# Резервная копия базы боевого сервера (TASK-026, инструкция: docs/deploy.md, раздел 9).
+# Резервная копия базы боевого сервера (TASK-026, инструкция: docs/deploy.md, раздел 13).
 # Запуск вручную из любой папки:  sh /opt/saas/deploy/backup.sh
 # По расписанию: строка в crontab (crontab -e), каждый день в 03:17:
 #   17 3 * * * sh /opt/saas/deploy/backup.sh >> /var/log/saas-backup.log 2>&1
@@ -16,6 +16,9 @@ KEEP_DAYS=${KEEP_DAYS:-14}
 # Копия содержит данные клиентов: файлы доступны только владельцу (root).
 umask 077
 mkdir -p "$BACKUP_DIR"
+# Сервер общий: папка закрыта от других пользователей, даже если её создали раньше
+# с другими правами (umask действует только на новые файлы и папки).
+chmod 700 "$BACKUP_DIR"
 
 FILE="$BACKUP_DIR/saas-$(date +%Y%m%d-%H%M%S).dump"
 cd "$PROJECT_DIR"

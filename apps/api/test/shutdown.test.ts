@@ -1,9 +1,18 @@
 import { EventEmitter } from 'node:events';
-import { describe, expect, it, vi } from 'vitest';
-import { closeInOrder, closeOnSignals } from '../src/shutdown.ts';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { closeInOrder, closeOnSignals, closeTimeoutMs } from '../src/shutdown.ts';
 
-// TASK-026: корректное завершение. docker stop шлёт процессу SIGTERM, ждёт 10 с и снимает
-// его SIGKILL. За это время сервер закрывает HTTP (дожидается начатых запросов),
+// Сколько docker stop ждёт сервер (stop_grace_period у app в docker-compose.prod.yml).
+function stopGraceSeconds(): number {
+  const compose = fileURLToPath(new URL('../../../docker-compose.prod.yml', import.meta.url));
+  const match = /stop_grace_period:\s*(\d+)s/.exec(readFileSync(compose, 'utf8'));
+  return Number(match?.[1]);
+}
+
+// TASK-026: корректное завершение. docker stop шлёт процессу SIGTERM, ждёт stop_grace_period
+// (30 с) и снимает его SIGKILL. За это время сервер закрывает HTTP (дожидается начатых запросов),
 // останавливает очередь и закрывает пул базы.
 // На Windows сигналы процессу не доходят, поэтому проверка без отдельного процесса:
 // источник сигналов и выход подменены.
@@ -68,6 +77,66 @@ describe('closeOnSignals', () => {
     await settle();
 
     expect(close).toHaveBeenCalledOnce();
+  });
+});
+
+// TASK-034 (перенос из TASK-026): свой предел времени у закрытия. Без него зависшее
+// закрытие ждало SIGKILL от docker stop, и в журнале не оставалось причины.
+describe('closeOnSignals: предел времени закрытия', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('предел меньше stop_grace_period из compose и больше таймаута очереди (10 с)', () => {
+    expect(closeTimeoutMs).toBeGreaterThan(10_000);
+    expect(closeTimeoutMs).toBeLessThan(stopGraceSeconds() * 1000);
+  });
+
+  it('закрытие зависло: по пределу ошибка в onError и выход 1', async () => {
+    vi.useFakeTimers();
+    const signals = new EventEmitter();
+    const exit = vi.fn();
+    const onError = vi.fn();
+
+    closeOnSignals({ close: () => new Promise<void>(() => {}) }, { signals, exit, onError });
+    signals.emit('SIGTERM');
+    await vi.advanceTimersByTimeAsync(closeTimeoutMs - 1);
+    expect(exit).not.toHaveBeenCalled();
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(onError).toHaveBeenCalledOnce();
+    expect(String(onError.mock.calls[0]?.[0])).toMatch(/не закрылся/);
+    expect(exit).toHaveBeenCalledExactlyOnceWith(1);
+  });
+
+  it('закрытие успело: предел снят, выход 0 ровно один раз', async () => {
+    vi.useFakeTimers();
+    const signals = new EventEmitter();
+    const exit = vi.fn();
+    const onError = vi.fn();
+
+    closeOnSignals({ close: async () => {} }, { signals, exit, onError });
+    signals.emit('SIGTERM');
+    await vi.advanceTimersByTimeAsync(closeTimeoutMs * 2);
+
+    expect(exit).toHaveBeenCalledExactlyOnceWith(0);
+    expect(onError).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('предел задаётся параметром', async () => {
+    vi.useFakeTimers();
+    const signals = new EventEmitter();
+    const exit = vi.fn();
+
+    closeOnSignals(
+      { close: () => new Promise<void>(() => {}) },
+      { signals, exit, onError: vi.fn(), timeoutMs: 500 },
+    );
+    signals.emit('SIGINT');
+    await vi.advanceTimersByTimeAsync(500);
+
+    expect(exit).toHaveBeenCalledExactlyOnceWith(1);
   });
 });
 

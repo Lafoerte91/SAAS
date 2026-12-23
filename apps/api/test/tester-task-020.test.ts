@@ -142,7 +142,7 @@ describe('GET /api/dev/letters: выключен', () => {
     }
   });
 
-  it.each(['production', 'PRODUCTION', 'test', undefined])(
+  it.each(['production', 'test', undefined])(
     'DEV_LETTERS не задан, NODE_ENV=%s: выключен',
     (nodeEnv) => {
       // TASK-026: при NODE_ENV=production без полного набора настроек сервер не запускается.
@@ -151,6 +151,12 @@ describe('GET /api/dev/letters: выключен', () => {
       expect(loadConfig(env).devLetters).toBe(false);
     },
   );
+
+  // TASK-034: значение не в точном виде (PRODUCTION) теперь ошибка настроек, а не режим
+  // разработки, поэтому маршрут писем тем более не включается.
+  it('NODE_ENV=PRODUCTION, DEV_LETTERS=true: ошибка настроек', () => {
+    expect(() => loadConfig({ NODE_ENV: 'PRODUCTION', DEV_LETTERS: 'true' })).toThrow(/NODE_ENV/);
+  });
 
   it.each([' true', 'true ', 'on'])('DEV_LETTERS=%j: ошибка настроек, а не включение', (value) => {
     expect(() => loadConfig({ DEV_LETTERS: value })).toThrow(/DEV_LETTERS/);

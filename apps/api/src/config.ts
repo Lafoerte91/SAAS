@@ -286,7 +286,13 @@ const envSchema = z.object({
   DEV_LETTERS: z.enum(['true', 'false']).default('false'),
   BOT_TOKEN_ENCRYPTION_KEY: encryptionKeySchema.optional(),
   PUBLIC_URL: publicUrlSchema.optional(),
-  NODE_ENV: z.string().optional(),
+  // Только точные значения (TASK-034): опечатка вроде «Production» иначе молча включила бы
+  // режим разработки на боевом сервере (без обязательных настроек и с DEV_LETTERS).
+  NODE_ENV: z
+    .enum(['production', 'development', 'test'], {
+      error: 'ожидается production, development или test',
+    })
+    .optional(),
   // Общие пределы отправленных писем на весь сервер (С-1, TASK-030): каждое письмо платное.
   MAIL_HOURLY_LIMIT: z.coerce.number().int().min(1).max(10_000).default(defaultMailLimits.hourly),
   MAIL_DAILY_LIMIT: z.coerce.number().int().min(1).max(100_000).default(defaultMailLimits.daily),

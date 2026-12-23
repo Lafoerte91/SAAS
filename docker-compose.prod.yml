@@ -1,17 +1,24 @@
-# Боевой сервер (TASK-026). Инструкция для запуска: docs/deploy.md.
+# Боевой сервер (TASK-026, TASK-034). Инструкция для запуска: docs/deploy.md.
 # Запуск: docker compose -f docker-compose.prod.yml up -d --build
 # Значения берутся из файла .env рядом с этим файлом (образец: .env.production.example).
 # Секреты только в .env на сервере, в этом файле их нет.
+#
+# Сервер общий: порты 80 и 443 занимает уже работающий nginx, он же делает HTTPS
+# (сертификат certbot) и передаёт запросы контейнеру proxy (образец сайта: deploy/nginx-site.conf).
 #
 # Службы:
 #   db       PostgreSQL 18, данные в томе db-data, наружу порт не открыт.
 #   migrate  одноразовая: миграции, схема очереди и права, роль-владелец saas_owner.
 #   app      сервер приложения, роль saas_app; стартует только после успешного migrate.
-#   proxy    Caddy: HTTPS, пределы частоты и размера; единственный, кто слушает 80 и 443.
+#   proxy    Caddy без HTTPS: пределы частоты и размера; слушает только 127.0.0.1:8380.
+#
+# Подсеть сети backend задаёт одна настройка NETWORK_PREFIX в .env (по умолчанию 172.31.240,
+# сеть 172.31.240.0/24). Менять, только если подсеть занята на сервере (docs/deploy.md).
 name: saas
 
 # Журналы контейнеров: не больше 5 файлов по 10 МБ на службу, иначе они растут без предела
-# и со временем занимают весь диск.
+# и со временем занимают весь диск. Срок журналов app и proxy (не больше 30 дней) держит
+# deploy/rotate-logs.sh: у драйвера json-file срока нет, только объём.
 x-logging: &logging
   logging:
     driver: json-file
@@ -34,6 +41,10 @@ x-app-image: &app-image
 services:
   db:
     image: postgres:18.7-alpine
+    # Процессы базы работают под номером 70 (пользователь postgres образа alpine). Номер
+    # оставлен: том db-data образ создаёт с этим владельцем, другой номер потребовал бы
+    # готовить том вручную. Номер 70 должен быть свободен на сервере, иначе его владелец
+    # прочитал бы пароли базы из окружения (проверка: docs/deploy.md, раздел 4).
     restart: unless-stopped
     <<: *logging
     environment:
@@ -61,9 +72,18 @@ services:
 
   migrate:
     <<: *app-image
+    # Свой номер пользователя и группы на сервере (В-1, security TASK-034). Номер процесса
+    # в контейнере совпадает с номером на сервере: под номером образа (1000, пользователь node)
+    # человек с тем же номером на общем сервере читал бы окружение процесса (/proc/<pid>/environ),
+    # то есть все секреты. SERVICE_UID свободен на сервере (проверка: docs/deploy.md, раздел 4).
+    # Файлы образа принадлежат root и читаются всеми, сервер в свои папки не пишет.
+    user: '${SERVICE_UID:-61000}:${SERVICE_UID:-61000}'
     # Пароли из .env записываются в адрес как есть: создавайте их командой
     # openssl rand -hex 24 (только цифры и буквы a-f, в адресе их не нужно кодировать).
     environment:
+      # Номера SERVICE_UID нет в /etc/passwd образа, домашней папки у него нет. npm (команды
+      # create-user, add-member) пишет кеш и журнал в домашнюю папку: даём ему /tmp.
+      HOME: /tmp
       MIGRATION_DATABASE_URL: postgres://saas_owner:${SAAS_OWNER_PASSWORD:?задайте SAAS_OWNER_PASSWORD в .env}@db:5432/${POSTGRES_DB:?задайте POSTGRES_DB в .env}
     command:
       [
@@ -84,9 +104,13 @@ services:
 
   app:
     <<: *app-image
+    # Как у migrate: свой свободный номер на сервере, не 1000 из образа (В-1).
+    user: '${SERVICE_UID:-61000}:${SERVICE_UID:-61000}'
     restart: unless-stopped
     environment:
       NODE_ENV: production
+      # Как у migrate: домашняя папка для npm (docker compose exec app npm run ...).
+      HOME: /tmp
       # Внутри контейнера сервер слушает все адреса, но порт наружу не открыт:
       # к нему ходит только proxy по сети backend.
       HOST: 0.0.0.0
@@ -112,7 +136,7 @@ services:
       PRIVACY_POLICY_VERSION: ${PRIVACY_POLICY_VERSION:-}
       BOT_TOKEN_ENCRYPTION_KEY: ${BOT_TOKEN_ENCRYPTION_KEY:?задайте BOT_TOKEN_ENCRYPTION_KEY в .env}
       # Сервер верит заголовку X-Forwarded-For только от прокси: его адрес закреплён ниже.
-      TRUST_PROXY: 172.31.240.10
+      TRUST_PROXY: ${NETWORK_PREFIX:-172.31.240}.10
     depends_on:
       db:
         condition: service_healthy
@@ -132,15 +156,15 @@ services:
     restart: unless-stopped
     <<: *logging
     environment:
-      DOMAIN: ${DOMAIN:?задайте DOMAIN в .env}
-      ACME_EMAIL: ${ACME_EMAIL:?задайте ACME_EMAIL в .env}
+      # Шлюз сети backend: с этого адреса Caddy видит запросы nginx, пришедшие на
+      # опубликованный порт. Только ему Caddy верит в X-Forwarded-For (deploy/Caddyfile).
+      DOCKER_GATEWAY: ${NETWORK_PREFIX:-172.31.240}.1
     ports:
-      - '80:80'
-      - '443:443'
-      # HTTP/3 (QUIC) идёт по UDP.
-      - '443:443/udp'
+      # Только 127.0.0.1: Docker открывает опубликованные порты в обход правил ufw,
+      # поэтому на внешний адрес не публикуется ничего. Сюда ходит nginx этого же сервера.
+      - '127.0.0.1:8380:80'
     volumes:
-      # Сертификаты и ключи Caddy: том нельзя удалять, иначе сертификат придётся получать заново.
+      # Служебные файлы Caddy. Сертификатов в них больше нет (HTTPS делает nginx).
       - caddy-data:/data
       - caddy-config:/config
     depends_on:
@@ -149,7 +173,7 @@ services:
     networks:
       backend:
         # Постоянный адрес прокси: его перечисляет TRUST_PROXY у app.
-        ipv4_address: 172.31.240.10
+        ipv4_address: ${NETWORK_PREFIX:-172.31.240}.10
 
 networks:
   backend:
@@ -157,7 +181,12 @@ networks:
       config:
         # Своя подсеть, чтобы адрес прокси был постоянным. Сеть не internal:
         # серверу нужен выход в интернет (Telegram Bot API).
-        - subnet: 172.31.240.0/24
+        - subnet: ${NETWORK_PREFIX:-172.31.240}.0/24
+          # Прочие контейнеры получают адреса только из верхней половины подсети,
+          # поэтому .10 никто не займёт раньше proxy (Н-3, TASK-026).
+          ip_range: ${NETWORK_PREFIX:-172.31.240}.128/25
+          # Шлюз закреплён: его адрес Caddy считает адресом nginx.
+          gateway: ${NETWORK_PREFIX:-172.31.240}.1
 
 volumes:
   db-data:

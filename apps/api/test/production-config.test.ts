@@ -88,3 +88,24 @@ describe('loadConfig: NODE_ENV=production', () => {
     expect(loadConfig({ ...productionEnv, DEV_LETTERS: 'true' }).devLetters).toBe(false);
   });
 });
+
+// TASK-034 (перенос из TASK-026, наблюдение tester 2): опечатка в NODE_ENV не должна
+// молча включать режим разработки на боевом сервере.
+describe('loadConfig: неизвестное значение NODE_ENV', () => {
+  it.each(['Production', ' production', 'production ', 'prod', 'staging'])(
+    'NODE_ENV=%j: ошибка настроек с именем переменной',
+    (value) => {
+      const error = configError({ ...productionEnv, NODE_ENV: value });
+      expect(error.message).toContain('NODE_ENV');
+    },
+  );
+
+  it.each(['production', 'development', 'test'])('NODE_ENV=%s принимается', (value) => {
+    expect(() => loadConfig({ ...productionEnv, NODE_ENV: value })).not.toThrow();
+  });
+
+  it('NODE_ENV не задан или пустой: режим разработки, как раньше', () => {
+    expect(loadConfig({}).production).toBe(false);
+    expect(loadConfig({ NODE_ENV: '' }).production).toBe(false);
+  });
+});
