@@ -31,8 +31,8 @@
 | 5 | Пароль: хеш вместо пароля | `apps/api/src/modules/auth/password.ts` | готов 2026-12-23 |
 | 6 | Вход и сессия (cookie) | `apps/api/src/modules/auth/routes.ts` | готов 2026-12-23 |
 | 7 | Настоящая база: таблица, миграция, запросы | `apps/api/src/db/` | готов 2026-12-24 |
-| 8 | Сайты клиента и ключ сайта | `apps/api/src/modules/sites/` | |
-| 9 | Визит: виджет сообщает о нажатии кнопки | `apps/api/src/modules/widget/visits.ts` | |
+| 8 | Сайты клиента и ключ сайта | `apps/api/src/modules/sites/` | готов 2026-12-24 |
+| 9 | Визит: виджет сообщает о нажатии кнопки | `apps/api/src/modules/widget/visits.ts` | готов 2026-12-24 |
 | 10 | Вебхук Telegram: принять сообщение и сохранить | `apps/api/src/modules/platforms/` | |
 | 11 | Чат: связать сообщение с визитом | `apps/api/src/modules/conversations/` | |
 | 12 | Скрипт виджета: кнопка на странице | `apps/widget/src/` | |

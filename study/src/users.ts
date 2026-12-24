@@ -45,5 +45,5 @@ export async function countUsers(): Promise<number> {
 
 // Только для тестов: очистить таблицу и начать нумерацию с 1.
 export async function clearUsers(): Promise<void> {
-  await db.exec('truncate users restart identity');
+  await db.exec('truncate users restart identity cascade');
 }
