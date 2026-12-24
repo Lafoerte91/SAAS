@@ -1,0 +1,11 @@
+{
+  "name": "saas-study",
+  "private": true,
+  "type": "module",
+  "description": "Учебная копия сервиса: владелец пишет код сам, шаг за шагом. В продукт не идёт.",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  }
+}

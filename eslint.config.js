@@ -217,6 +217,8 @@ export default defineConfig([
     '**/test-results/',
     '**/playwright-report/',
     'spikes/',
+    // study/: учебный код владельца, пишется по шагам, в продукт не идёт.
+    'study/',
   ]),
   js.configs.recommended,
   tseslint.configs.recommended,
